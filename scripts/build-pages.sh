@@ -18,6 +18,7 @@ node "${ROOT_DIR}/scripts/write-sentry-config.mjs" evo-1 "${DIST_DIR}/sentry-con
 cp "${ROOT_DIR}/LICENSE" "${DIST_DIR}/LICENSE"
 cp "${ROOT_DIR}/sentry.js" "${DIST_DIR}/sentry.js"
 cp -R "${ROOT_DIR}/pkg/." "${DIST_DIR}/pkg/"
+cp "${ROOT_DIR}/public/404.html" "${DIST_DIR}/404.html"
 cp "${ROOT_DIR}/public/_headers" "${DIST_DIR}/_headers"
 cp "${ROOT_DIR}/public/robots.txt" "${DIST_DIR}/robots.txt"
 cp "${ROOT_DIR}/public/sitemap.xml" "${DIST_DIR}/sitemap.xml"

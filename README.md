@@ -60,6 +60,11 @@ npx wrangler pages deploy dist --project-name evo-1
 
 For the Pages dashboard/Git integration, use `./scripts/build-pages.sh` as the build command and `dist` as the build output directory.
 
+The bundle includes `public/404.html` at its root so missing pages and assets
+return HTTP 404. With `npx wrangler pages dev dist --port 8788` running,
+use `node scripts/check-routing.mjs` to verify routing, isolation headers and the
+WASM file. Pass an origin as the first argument to check a deployed site.
+
 ### Headless Runner
 
 ```bash
