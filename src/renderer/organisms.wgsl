@@ -2,7 +2,7 @@ struct Uniforms {
   worldSize: vec2<f32>,
   canvasSize: vec2<f32>,
   camera: vec4<f32>, // x = scale, y = centerWorldX, z = centerWorldY, w = time
-  params: vec4<f32>, // x = kind (0=resource, 1=agent, 2=field), y = colorMode, z = 0, w = 0
+  params: vec4<f32>, // x = kind (0=resource, 1=agent, 2=field, 3=wake, 4=selection), y = colorMode, z = trailGain, w = 0
 };
 
 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
@@ -44,21 +44,49 @@ fn hslToRgb(hue: f32, saturation: f32, lightness: f32) -> vec3<f32> {
 
 fn stateTint(state: f32) -> vec3<f32> {
   if (state < 0.5) {
-    return vec3<f32>(0.45, 0.78, 0.94); // Seeking
+    return vec3<f32>(0.42, 0.78, 0.96); // Seeking
   }
   if (state < 1.5) {
-    return vec3<f32>(1.00, 0.28, 0.20); // Hunting
+    return vec3<f32>(1.00, 0.30, 0.22); // Hunting
   }
   if (state < 2.5) {
-    return vec3<f32>(0.40, 0.96, 0.55); // Feeding
+    return vec3<f32>(0.36, 0.96, 0.56); // Feeding
   }
   if (state < 3.5) {
-    return vec3<f32>(1.00, 0.80, 0.30); // Reproducing
+    return vec3<f32>(1.00, 0.82, 0.32); // Reproducing
   }
   if (state < 4.5) {
-    return vec3<f32>(1.00, 0.44, 0.14); // Fighting
+    return vec3<f32>(1.00, 0.46, 0.16); // Fighting
   }
-  return vec3<f32>(0.38, 0.80, 1.00);   // Fleeing
+  return vec3<f32>(0.36, 0.84, 1.00);   // Fleeing
+}
+
+fn resolveAgentColor(
+  hue: f32,
+  energy: f32,
+  state: f32,
+  aggression: f32,
+  isPredator: f32,
+  colorMode: f32,
+) -> vec3<f32> {
+  let geneColor = hslToRgb(hue, 0.78, 0.48 + energy * 0.18);
+  let behaviorColor = stateTint(state);
+  let roleColor = select(
+    hslToRgb(188.0, 0.84, 0.54 + energy * 0.16),
+    hslToRgb(14.0, 0.90, 0.54 + energy * 0.14),
+    isPredator >= 0.5
+  );
+  let energyColor = hslToRgb(225.0 - energy * 170.0, 0.86, 0.48 + energy * 0.18);
+
+  var color = mix(geneColor, behaviorColor, 0.30 + aggression * 0.18);
+  if (colorMode > 2.5) {
+    color = behaviorColor;
+  } else if (colorMode > 1.5) {
+    color = energyColor;
+  } else if (colorMode > 0.5) {
+    color = roleColor;
+  }
+  return color;
 }
 
 fn worldToClip(worldPos: vec2<f32>) -> vec4<f32> {
@@ -91,7 +119,8 @@ fn vs_main(
   let local = corners[vertexIndex];
   let kind = uniforms.params.x;
 
-  if (kind > 1.5) {
+  // Selection-field backdrop
+  if (kind > 1.5 && kind < 2.5) {
     let uv = local * 0.5 + 0.5;
     let worldPos = uv * uniforms.worldSize;
     var out: VertexOut;
@@ -107,7 +136,24 @@ fn vs_main(
     return out;
   }
 
-  let isAgent = kind > 0.5;
+  // Inspected organism selection ring
+  if (kind > 3.5) {
+    let position = center + local * size;
+    var out: VertexOut;
+    out.position = worldToClip(position);
+    out.local = local;
+    out.hue = hue;
+    out.energy = energy;
+    out.state = state;
+    out.traits = traits;
+    out.genetics = genetics;
+    out.kind = kind;
+    out.worldPos = position;
+    return out;
+  }
+
+  let isWake = kind > 2.5;
+  let isAgent = kind > 0.5 && !isWake;
   let speed = length(velocity);
   var direction = vec2<f32>(1.0, 0.0);
   if (speed > 0.0001) {
@@ -119,20 +165,41 @@ fn vs_main(
   let stealth = traits.w;
   let isPredator = genetics.x;
   let speedGene = genetics.y;
+  let time = uniforms.camera.w;
+
+  if (isWake) {
+    let wakeLength = size * (1.2 + min(speed * 0.14, 1.4));
+    let wakeWidth = size * (0.48 + energy * 0.16);
+    let wakeCenter = center - direction * (size * 0.42);
+    let worldOffset = direction * local.x * wakeLength + tangent * local.y * wakeWidth;
+    let position = wakeCenter + worldOffset;
+    var out: VertexOut;
+    out.position = worldToClip(position);
+    out.local = local;
+    out.hue = hue;
+    out.energy = energy;
+    out.state = state;
+    out.traits = vec4<f32>(traits.x, traits.y, aggression, min(speed * 0.36, 1.0));
+    out.genetics = genetics;
+    out.kind = kind;
+    out.worldPos = position;
+    return out;
+  }
+
   let lengthScale = select(
-    1.0,
-    1.18 + aggression * 0.42 + speedGene * 0.25 + min(speed * 0.025, 0.35),
+    1.18,
+    1.32 + aggression * 0.46 + speedGene * 0.24 + min(speed * 0.028, 0.38) + isPredator * 0.18,
     isAgent
   );
   let widthScale = select(
-    1.0,
-    0.78 + energy * 0.24 - stealth * 0.16 - isPredator * 0.10,
+    1.18,
+    0.84 + energy * 0.24 - stealth * 0.14 - isPredator * 0.12,
     isAgent
   );
-  let time = uniforms.camera.w;
-  let resourceBreath = 1.0 + 0.07 * sin(time * 1.8 + center.x * 0.017 + center.y * 0.011);
-  let agentBreath = 1.0 + 0.04 * sin(time * 2.4 + hue * 0.03);
-  let breath = select(resourceBreath, agentBreath, isAgent);
+  let resourceBreath = 1.0 + 0.09 * sin(time * 2.0 + center.x * 0.017 + center.y * 0.011);
+  let agentBreath = 1.0 + 0.045 * sin(time * 2.8 + hue * 0.03);
+  let spawnRippleExpand = select(1.0, 1.0 + (1.0 - traits.x) * 0.45, isAgent && traits.x < 0.98);
+  let breath = select(resourceBreath, agentBreath * spawnRippleExpand, isAgent);
 
   let worldOffset =
     direction * local.x * size * lengthScale * breath +
@@ -157,83 +224,152 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
   let time = uniforms.camera.w;
   let gridDeriv = max(fwidth(in.worldPos / 50.0), vec2<f32>(0.001));
 
-  // Selection-field grid & world boundary frame
-  if (uniforms.params.x > 1.5) {
+  // Selection-field abyss backdrop, ultra-subtle precision grid & edge luminescence
+  if (uniforms.params.x > 1.5 && uniforms.params.x < 2.5) {
     let uv = in.local;
     let centerDist = length(uv - vec2<f32>(0.5));
-    let bg = mix(vec3<f32>(0.028, 0.056, 0.105), vec3<f32>(0.012, 0.022, 0.046), smoothstep(0.05, 0.78, centerDist));
+    let bg = mix(
+      vec3<f32>(0.022, 0.044, 0.088),
+      vec3<f32>(0.009, 0.015, 0.032),
+      smoothstep(0.06, 0.80, centerDist)
+    );
 
     let grid = abs(fract(in.worldPos / 50.0 - 0.5) - 0.5) / gridDeriv;
     let gridLine = 1.0 - min(min(grid.x, grid.y), 1.0);
 
-    let edgeDist = min(min(in.worldPos.x, uniforms.worldSize.x - in.worldPos.x), min(in.worldPos.y, uniforms.worldSize.y - in.worldPos.y));
-    let borderLine = 1.0 - smoothstep(0.0, 2.4 / max(uniforms.camera.x, 0.25), edgeDist);
+    let edgeDist = min(
+      min(in.worldPos.x, uniforms.worldSize.x - in.worldPos.x),
+      min(in.worldPos.y, uniforms.worldSize.y - in.worldPos.y)
+    );
+    let borderLine = 1.0 - smoothstep(0.0, 2.2 / max(uniforms.camera.x, 0.25), edgeDist);
 
-    let color = bg + vec3<f32>(0.09, 0.30, 0.38) * (gridLine * 0.14) + vec3<f32>(0.24, 0.72, 0.82) * (borderLine * 0.36);
+    let color = bg
+      + vec3<f32>(0.07, 0.24, 0.34) * (gridLine * 0.085)
+      + vec3<f32>(0.24, 0.72, 0.84) * (borderLine * 0.30);
     return vec4<f32>(color, 1.0);
   }
 
-  let dist = length(in.local);
-  if (dist > 1.0) {
-    discard;
+  // Inspected organism selection ring
+  if (in.kind > 3.5) {
+    let dist = length(in.local);
+    if (dist > 1.0) {
+      discard;
+    }
+    let pulse = 0.5 + 0.5 * sin(time * 4.2);
+    let outerRing = smoothstep(0.96, 0.84, dist) * smoothstep(0.72, 0.84, dist);
+    let innerRing = smoothstep(0.62, 0.54, dist) * smoothstep(0.46, 0.54, dist);
+    let angle = atan2(in.local.y, in.local.x);
+    let ticks = smoothstep(0.55, 0.85, sin(angle * 4.0 + time * 1.4));
+    let ringCol = mix(vec3<f32>(0.34, 0.88, 0.96), vec3<f32>(1.00, 0.84, 0.42), ticks * 0.45);
+    let alpha = outerRing * (0.68 + 0.22 * pulse) + innerRing * 0.30;
+    return vec4<f32>(ringCol, min(alpha, 0.92));
   }
 
-  let edge = 1.0 - smoothstep(0.76, 1.0, dist);
-  let membrane = smoothstep(0.98, 0.70, dist) * smoothstep(0.40, 0.94, dist);
-  let core = 1.0 - smoothstep(0.0, 0.34, dist);
-  let organic = 0.5 + 0.5 * sin(in.local.x * 12.0 + in.local.y * 9.0 + time * 1.8);
+  // Bioluminescent trail wake splat (drawn into offscreen accumulation texture)
+  if (in.kind > 2.5) {
+    let dist = length(in.local);
+    if (dist > 1.0) {
+      discard;
+    }
+    let death = in.traits.y;
+    let aggression = in.traits.z;
+    let speedFactor = in.traits.w;
+    let isPredator = in.genetics.x;
+    let color = resolveAgentColor(
+      in.hue,
+      in.energy,
+      in.state,
+      aggression,
+      isPredator,
+      uniforms.params.y,
+    );
+    let tailBias = smoothstep(-1.0, 0.45, in.local.x);
+    let glow = pow(max(0.0, 1.0 - dist), 2.1) * (0.50 + 0.50 * tailBias);
+    let boost = select(0.30, 0.50, in.state > 0.5);
+    let strength = glow * boost * (0.45 + speedFactor * 0.85) * (0.45 + in.energy * 0.55) * (1.0 - death * 0.85) * uniforms.params.z;
+    return vec4<f32>(color * strength, 1.0);
+  }
 
+  // Breathing nutrient spores
   if (in.kind < 0.5) {
+    let dist = length(in.local);
+    if (dist > 1.0) {
+      discard;
+    }
     let spawn = in.traits.x;
     let depletion = in.traits.y;
-    let base = hslToRgb(in.hue, 0.56, 0.46 + in.energy * 0.12);
-    let glow = hslToRgb(132.0, 0.52, 0.72);
-    let color = mix(base, glow, 0.25 + organic * 0.08);
-    let softHalo = pow(max(0.0, 1.0 - dist), 1.8) * 0.34;
-    let nutrientCore = (1.0 - smoothstep(0.0, 0.45, dist)) * 0.32;
-    let alpha = (softHalo + nutrientCore) * (1.0 - depletion * 0.76) * (0.55 + spawn * 0.45);
-    return vec4<f32>(color, min(alpha, 0.58));
+    let organic = 0.5 + 0.5 * sin(in.local.x * 10.0 + in.local.y * 8.0 + time * 2.1);
+    let base = hslToRgb(in.hue, 0.64, 0.48 + in.energy * 0.14);
+    let glow = hslToRgb(142.0, 0.72, 0.78);
+    let color = mix(base, glow, 0.30 + organic * 0.12);
+    let outerHalo = pow(max(0.0, 1.0 - dist), 2.1) * 0.34;
+    let innerCore = (1.0 - smoothstep(0.0, 0.38, dist)) * 0.46;
+    let alpha = (outerHalo + innerCore) * (1.0 - depletion * 0.78) * (0.55 + spawn * 0.45);
+    return vec4<f32>(color, min(alpha, 0.66));
   }
 
+  // Rich tapered organic silhouette for living agents
   let spawn = in.traits.x;
   let death = in.traits.y;
   let aggression = in.traits.z;
   let stealth = in.traits.w;
   let isPredator = in.genetics.x;
   let senseGene = in.genetics.z;
-  let colorMode = uniforms.params.y;
 
-  let geneColor = hslToRgb(in.hue, 0.74, 0.46 + in.energy * 0.18);
-  let behaviorColor = stateTint(in.state);
-  let roleColor = select(
-    hslToRgb(188.0, 0.80, 0.52 + in.energy * 0.16),
-    hslToRgb(14.0, 0.88, 0.52 + in.energy * 0.14),
-    isPredator >= 0.5
-  );
-  let energyColor = hslToRgb(225.0 - in.energy * 170.0, 0.84, 0.46 + in.energy * 0.18);
+  // Taper rear tail slightly & sharpen front tip on predators
+  let rearTaper = mix(0.62, 1.04, smoothstep(-1.0, 0.25, in.local.x));
+  let frontTaper = mix(1.0, select(0.84, 0.62, isPredator >= 0.5), smoothstep(0.25, 1.0, in.local.x));
+  let shapedLocal = vec2<f32>(in.local.x, in.local.y / max(rearTaper * frontTaper, 0.35));
+  let bodyDist = length(shapedLocal);
+  let rawDist = length(in.local);
 
-  var color = mix(geneColor, behaviorColor, 0.32 + aggression * 0.18);
-  if (colorMode > 2.5) {
-    color = behaviorColor;
-  } else if (colorMode > 1.5) {
-    color = energyColor;
-  } else if (colorMode > 0.5) {
-    color = roleColor;
+  // Expanding birth ripple while spawn_fade < 0.98
+  var birthRipple = 0.0;
+  if (spawn < 0.98 && rawDist <= 1.0) {
+    let ringPos = 0.38 + spawn * 0.58;
+    birthRipple = smoothstep(0.11, 0.0, abs(rawDist - ringPos)) * (1.0 - spawn) * 0.85;
   }
 
-  let shellHue = select(in.hue + 18.0, 14.0, isPredator >= 0.5);
-  let shell = hslToRgb(shellHue, 0.58, 0.78);
-  color = mix(color, shell, membrane * 0.32);
-  color += core * vec3<f32>(0.24, 0.22, 0.17);
-  color += organic * 0.035;
+  if (bodyDist > 1.0 && birthRipple <= 0.005) {
+    discard;
+  }
 
-  let aura = pow(max(0.0, 1.0 - dist), 2.1) * (0.10 + senseGene * 0.14);
-  let stateGlow = select(0.12, 0.34, in.state > 0.5);
-  let alpha = (edge * 0.44 + membrane * 0.30 + core * 0.28 + aura + stateGlow * (1.0 - dist)) *
-    (0.86 - stealth * 0.20) *
-    (0.45 + in.energy * 0.55) *
-    (1.0 - death * 0.78) *
-    (0.55 + spawn * 0.45);
+  let edge = 1.0 - smoothstep(0.70, 1.0, bodyDist);
+  let membrane = smoothstep(0.98, 0.68, bodyDist) * smoothstep(0.36, 0.92, bodyDist);
+  let nucleusDist = length((shapedLocal - vec2<f32>(0.24, 0.0)) * vec2<f32>(1.35, 1.75));
+  let nucleus = 1.0 - smoothstep(0.0, 0.55, nucleusDist);
+  let spine = (1.0 - smoothstep(0.0, 0.24, abs(shapedLocal.y))) * smoothstep(-0.6, 0.65, shapedLocal.x) * edge;
+  let organic = 0.5 + 0.5 * sin(in.local.x * 11.0 + in.local.y * 8.0 + time * 2.2);
 
-  return vec4<f32>(color, min(alpha, 0.94));
+  var color = resolveAgentColor(
+    in.hue,
+    in.energy,
+    in.state,
+    aggression,
+    isPredator,
+    uniforms.params.y,
+  );
+
+  let shellHue = select(in.hue + 22.0, 18.0, isPredator >= 0.5);
+  let shell = hslToRgb(shellHue, 0.68, 0.82);
+  color = mix(color, shell, membrane * 0.38);
+  color += nucleus * vec3<f32>(0.34, 0.32, 0.28);
+  color += spine * select(vec3<f32>(0.08, 0.14, 0.18), vec3<f32>(0.26, 0.14, 0.06), isPredator >= 0.5);
+  color += organic * 0.03;
+  color = mix(color, vec3<f32>(0.82, 0.98, 1.00), birthRipple * 0.65);
+
+  let aura = pow(max(0.0, 1.0 - rawDist), 2.2) * (0.10 + senseGene * 0.14);
+  let stateGlow = select(0.10, 0.30, in.state > 0.5);
+  let bodyAlpha = select(
+    0.0,
+    (edge * 0.50 + membrane * 0.34 + nucleus * 0.32 + aura + stateGlow * (1.0 - bodyDist)) *
+      (0.88 - stealth * 0.18) *
+      (0.48 + in.energy * 0.52) *
+      (1.0 - death * 0.78) *
+      (0.55 + spawn * 0.45),
+    bodyDist <= 1.0
+  );
+
+  let alpha = min(bodyAlpha + birthRipple, 0.96);
+  return vec4<f32>(color, alpha);
 }

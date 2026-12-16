@@ -95,7 +95,7 @@ digraph EvoOneFramePipeline {
     ];
 
     collect_agents [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>Collect agent IDs</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">marker-tag filtered entities</FONT></TD></TR></TABLE>>, fillcolor="#eaf8ef:#ffffff", color="#22865a"];
-    update_agents [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>decisions::update_single_agent</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">decision states, movement, energy</FONT></TD></TR></TABLE>>, fillcolor="#eaf8ef:#ffffff", color="#22865a"];
+    update_agents [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>movement::update_single_agent</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">perception, movement, energy</FONT></TD></TR></TABLE>>, fillcolor="#eaf8ef:#ffffff", color="#22865a"];
     nearby [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>Nearby snapshots</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">food, threats, prey, mates</FONT></TD></TR></TABLE>>, fillcolor="#eaf8ef:#ffffff", color="#22865a"];
 
     collect_agents -> update_agents -> nearby [style=dashed, label=<<TABLE BORDER="1" CELLBORDER="0" STYLE="ROUNDED" COLOR="#dfe3e9" BGCOLOR="#ffffff" CELLSPACING="0" CELLPADDING="4"><TR><TD><FONT POINT-SIZE="13" COLOR="#6b7280">lookup</FONT></TD></TR></TABLE>>, color="#6b7280", fontcolor="#6b7280"];

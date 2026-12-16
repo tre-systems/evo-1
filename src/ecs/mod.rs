@@ -3,15 +3,16 @@ use rand::{rngs::StdRng, Rng, SeedableRng};
 use std::collections::HashSet;
 
 pub mod components;
-mod decisions;
 mod interactions;
 pub mod motion;
+mod movement;
+mod perception;
 mod reproduction;
 pub mod spatial;
 
 pub use components::*;
-pub use decisions::PREDATOR_TRAIT_THRESHOLD;
 pub use motion::MotionSettings;
+pub use perception::PREDATOR_TRAIT_THRESHOLD;
 pub use spatial::SpatialGrid;
 
 /// Owns the `hecs::World`, spatial index, lifecycle counters, and seeded RNG.
@@ -237,7 +238,7 @@ impl EcsWorld {
         canvas_height: f64,
         motion_settings: MotionSettings,
     ) {
-        decisions::update_single_agent(
+        movement::update_single_agent(
             self,
             entity,
             delta_time,
@@ -569,6 +570,92 @@ impl EcsWorld {
             })
             .collect()
     }
+
+    /// Finds the closest living agent within `max_radius` world units of `(x, y)`.
+    pub fn pick_agent_near(&self, x: f64, y: f64, max_radius: f64) -> Option<u64> {
+        if !x.is_finite() || !y.is_finite() || !max_radius.is_finite() || max_radius <= 0.0 {
+            return None;
+        }
+
+        let mut best: Option<(u64, f64)> = None;
+        for (entity, pos, energy, genes) in self
+            .world
+            .query::<(Entity, &Position, &Energy, &Genes)>()
+            .with::<&AgentTag>()
+            .iter()
+        {
+            if energy.current <= 0.0 {
+                continue;
+            }
+            let energy_ratio = if energy.max > 0.0 {
+                (energy.current / energy.max).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let visual_radius = (genes.size * 9.5 * energy_ratio.max(0.22)).max(2.2);
+            let dist = ((pos.x - x).powi(2) + (pos.y - y).powi(2)).sqrt();
+            let hit_limit = max_radius.max(visual_radius * 1.45);
+            if dist > hit_limit {
+                continue;
+            }
+            let id = entity.to_bits().get();
+            let is_better = match best {
+                None => true,
+                Some((best_id, best_dist)) => {
+                    dist < best_dist - 1e-9 || ((dist - best_dist).abs() <= 1e-9 && id < best_id)
+                }
+            };
+            if is_better {
+                best = Some((id, dist));
+            }
+        }
+        best.map(|(id, _)| id)
+    }
+
+    /// Returns a live telemetry snapshot for an agent identified by `entity.to_bits().get()`.
+    pub fn inspect_agent(&self, id: u64) -> Option<crate::agent::InspectedAgent> {
+        let entity = Entity::from_bits(id)?;
+        let entity_ref = self.world.entity(entity).ok()?;
+        if !entity_ref.has::<AgentTag>() {
+            return None;
+        }
+        let pos = entity_ref.get::<&Position>()?;
+        let vel = entity_ref.get::<&Velocity>()?;
+        let energy = entity_ref.get::<&Energy>()?;
+        let age = entity_ref.get::<&Age>()?;
+        let state = entity_ref.get::<&AgentState>()?;
+        let genes = entity_ref.get::<&Genes>()?;
+
+        let energy_ratio = if energy.max > 0.0 {
+            (energy.current / energy.max).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let visual_radius = (genes.size * 9.5 * energy_ratio.max(0.22)).max(2.2);
+
+        Some(crate::agent::InspectedAgent {
+            id: id.to_string(),
+            x: pos.x,
+            y: pos.y,
+            speed_now: (vel.dx * vel.dx + vel.dy * vel.dy).sqrt(),
+            energy: energy.current,
+            max_energy: energy.max,
+            age: age.value,
+            generation: state.generation,
+            kills: state.kills,
+            state: match state.state {
+                AgentStateEnum::Seeking => crate::agent::AgentState::Seeking,
+                AgentStateEnum::Hunting => crate::agent::AgentState::Hunting,
+                AgentStateEnum::Feeding => crate::agent::AgentState::Feeding,
+                AgentStateEnum::Reproducing => crate::agent::AgentState::Reproducing,
+                AgentStateEnum::Fighting => crate::agent::AgentState::Fighting,
+                AgentStateEnum::Fleeing => crate::agent::AgentState::Fleeing,
+            },
+            is_predator: genes.is_predator >= PREDATOR_TRAIT_THRESHOLD,
+            visual_radius,
+            genes: (*genes).clone(),
+        })
+    }
 }
 
 #[cfg(test)]
@@ -665,5 +752,31 @@ mod tests {
         let resources = world.get_resources();
         assert_eq!(resources[0].0.x, 0.0);
         assert_eq!(resources[0].0.y, 40.0);
+    }
+
+    #[test]
+    fn pick_and_inspect_agent_returns_nearest_living_agent_and_clears_after_despawn() {
+        let mut world =
+            EcsWorld::new_with_population_and_seed(200.0, 200.0, 10, 10, 0, 0, Some(31));
+        let mut pred_genes = test_helpers::baseline_genes();
+        pred_genes.is_predator = 0.9;
+        let near = world.spawn_agent(60.0, 60.0, pred_genes, 4);
+        world.spawn_agent(150.0, 150.0, test_helpers::baseline_genes(), 1);
+
+        let picked = world
+            .pick_agent_near(64.0, 62.0, 24.0)
+            .expect("should pick nearby organism");
+        assert_eq!(picked, near.to_bits().get());
+
+        let snapshot = world.inspect_agent(picked).expect("should inspect picked");
+        assert_eq!(snapshot.generation, 4);
+        assert!(snapshot.is_predator);
+        assert!(snapshot.visual_radius >= 2.2);
+
+        assert!(world.pick_agent_near(10.0, 10.0, 5.0).is_none());
+        assert!(world.pick_agent_near(f64::NAN, 60.0, 20.0).is_none());
+
+        world.world.despawn(near).expect("despawn near");
+        assert!(world.inspect_agent(picked).is_none());
     }
 }

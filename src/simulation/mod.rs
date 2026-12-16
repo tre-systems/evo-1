@@ -1,4 +1,4 @@
-use crate::agent::Agent;
+use crate::agent::{Agent, InspectedAgent};
 use crate::ecs::{
     Age, AgentState, AgentTag, EcsWorld, Energy, Genes, MotionSettings, Position, ResourceTag,
     Velocity,
@@ -375,6 +375,14 @@ impl Simulation {
 
     pub fn get_agents(&self) -> Vec<Agent> {
         self.ecs_world.get_agent_snapshots()
+    }
+
+    pub fn pick_agent_near(&self, x: f64, y: f64, max_radius: f64) -> Option<u64> {
+        self.ecs_world.pick_agent_near(x, y, max_radius)
+    }
+
+    pub fn inspect_agent(&self, id: u64) -> Option<InspectedAgent> {
+        self.ecs_world.inspect_agent(id)
     }
 
     pub fn get_resources(&self) -> Vec<Resource> {

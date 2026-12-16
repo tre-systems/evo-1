@@ -97,7 +97,7 @@ impl ViewportTransform {
         let safe_canvas_h = canvas_height.max(1.0);
         let camera = camera.clamped();
 
-        let fit_scale = (safe_canvas_w / safe_world_w).min(safe_canvas_h / safe_world_h) * 0.96;
+        let fit_scale = (safe_canvas_w / safe_world_w).min(safe_canvas_h / safe_world_h) * 0.985;
         let scale = (fit_scale * camera.zoom).max(0.01);
 
         Self {
@@ -237,6 +237,37 @@ pub fn pack_agent_instances(agents: &[Agent], out: &mut Vec<f32>) {
             0.0,
         ]);
     }
+}
+
+/// World-space marker for a single actively inspected organism.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SelectionMarker {
+    pub x: f32,
+    pub y: f32,
+    pub radius: f32,
+}
+
+/// Packs a single inspected-organism highlight halo into `INSTANCE_FLOATS` (`16`) `f32` values.
+pub fn pack_selection_instance(marker: SelectionMarker, out: &mut Vec<f32>) {
+    out.clear();
+    out.extend_from_slice(&[
+        marker.x,
+        marker.y,
+        1.0,
+        0.0,
+        (marker.radius * 2.4).max(16.0),
+        186.0,
+        1.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+    ]);
 }
 
 /// Packs resource snapshot records into `INSTANCE_FLOATS` (`16`) `f32` values per nutrient node.

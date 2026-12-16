@@ -1,5 +1,7 @@
 use crate::ecs::PREDATOR_TRAIT_THRESHOLD;
-use crate::render_data::{agent_hsl_for_lens, hsl_to_rgb, ColorLens, ViewportTransform};
+use crate::render_data::{
+    agent_hsl_for_lens, hsl_to_rgb, ColorLens, SelectionMarker, ViewportTransform,
+};
 use crate::simulation::Simulation;
 use wasm_bindgen::JsCast;
 use web_sys::{
@@ -166,6 +168,8 @@ impl WebGlBackend {
         viewport: ViewportTransform,
         time: f32,
         color_lens: ColorLens,
+        trail_persistence: f32,
+        selection: Option<SelectionMarker>,
     ) {
         let gl = &self.gl;
         gl.viewport(
@@ -174,7 +178,7 @@ impl WebGlBackend {
             viewport.canvas_width as i32,
             viewport.canvas_height as i32,
         );
-        gl.clear_color(0.012, 0.020, 0.042, 1.0);
+        gl.clear_color(0.009, 0.015, 0.032, 1.0);
         gl.clear(WebGlRenderingContext::COLOR_BUFFER_BIT);
 
         gl.use_program(Some(&self.program));
@@ -257,7 +261,22 @@ impl WebGlBackend {
 
             let (hue, sat, light) = agent_hsl_for_lens(agent, color_lens);
             let (r, g, b) = hsl_to_rgb(hue, sat, light);
-            let alpha = (0.52 + energy_ratio * 0.44) * (0.58 + agent.spawn_fade as f32 * 0.42);
+            let alpha = (0.56 + energy_ratio * 0.40) * (0.58 + agent.spawn_fade as f32 * 0.42);
+
+            if trail_persistence > 0.05 && speed > 0.35 {
+                let tail_scale = trail_persistence.clamp(0.0, 0.95);
+                let tail_len = (1.6 + (speed * 0.45).min(2.4)) * tail_scale;
+                let tail_offset = size * tail_len * 0.55;
+                self.draw_disc(
+                    agent.x as f32 - direction.0 * tail_offset,
+                    agent.y as f32 - direction.1 * tail_offset,
+                    direction,
+                    (tail_len, width_scale * 0.46),
+                    size,
+                    (r, g, b),
+                    alpha * 0.24 * tail_scale,
+                );
+            }
 
             self.draw_disc(
                 agent.x as f32,
@@ -269,6 +288,67 @@ impl WebGlBackend {
                 alpha,
             );
         }
+
+        if let Some(marker) = selection {
+            self.draw_selection_ring(marker, time);
+        }
+    }
+
+    fn draw_selection_ring(&self, marker: SelectionMarker, time: f32) {
+        let gl = &self.gl;
+        let pulse = 1.0 + 0.08 * (time * 4.2).sin();
+        let radius = (marker.radius * 2.2).max(15.0) * pulse;
+        let mut ring = Vec::with_capacity((CIRCLE_SEGMENTS as usize) * 2);
+        for i in 0..CIRCLE_SEGMENTS {
+            let angle = (i as f32) * std::f32::consts::TAU / (CIRCLE_SEGMENTS as f32);
+            ring.push(marker.x + angle.cos() * radius);
+            ring.push(marker.y + angle.sin() * radius);
+        }
+
+        if let Some(loc) = &self.u_mode {
+            gl.uniform1f(Some(loc), 2.0);
+        }
+        if let Some(loc) = &self.u_position {
+            gl.uniform2f(Some(loc), 0.0, 0.0);
+        }
+        if let Some(loc) = &self.u_direction {
+            gl.uniform2f(Some(loc), 1.0, 0.0);
+        }
+        if let Some(loc) = &self.u_shape_scale {
+            gl.uniform2f(Some(loc), 1.0, 1.0);
+        }
+        if let Some(loc) = &self.u_size {
+            gl.uniform1f(Some(loc), 1.0);
+        }
+
+        gl.bind_buffer(
+            WebGlRenderingContext::ARRAY_BUFFER,
+            Some(&self.frame_buffer),
+        );
+        unsafe {
+            let view = js_sys::Float32Array::view(&ring);
+            gl.buffer_data_with_array_buffer_view(
+                WebGlRenderingContext::ARRAY_BUFFER,
+                &view,
+                WebGlRenderingContext::DYNAMIC_DRAW,
+            );
+        }
+        gl.enable_vertex_attrib_array(self.a_position);
+        gl.vertex_attrib_pointer_with_i32(
+            self.a_position,
+            2,
+            WebGlRenderingContext::FLOAT,
+            false,
+            8,
+            0,
+        );
+        if let Some(loc) = &self.u_color {
+            gl.uniform3f(Some(loc), 0.35, 0.88, 0.96);
+        }
+        if let Some(loc) = &self.u_alpha {
+            gl.uniform1f(Some(loc), 0.88);
+        }
+        gl.draw_arrays(WebGlRenderingContext::LINE_LOOP, 0, CIRCLE_SEGMENTS);
     }
 
     fn draw_field_frame(&self, viewport: ViewportTransform) {

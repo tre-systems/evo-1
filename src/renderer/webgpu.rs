@@ -1,5 +1,6 @@
 use crate::render_data::{
-    pack_agent_instances, pack_resource_instances, ColorLens, ViewportTransform,
+    pack_agent_instances, pack_resource_instances, pack_selection_instance, ColorLens,
+    SelectionMarker, ViewportTransform,
 };
 use crate::simulation::Simulation;
 use js_sys::Float32Array;
@@ -24,6 +25,8 @@ extern "C" {
         agent_count: u32,
         resources: &Float32Array,
         resource_count: u32,
+        selection: &Float32Array,
+        has_selection: bool,
         world_width: f32,
         world_height: f32,
         scale: f32,
@@ -31,6 +34,8 @@ extern "C" {
         center_world_y: f32,
         time: f32,
         color_mode: f32,
+        trail_persistence: f32,
+        clear_trails: bool,
     ) -> Result<(), JsValue>;
 }
 
@@ -38,6 +43,7 @@ pub struct WebGpuBackend {
     renderer: JsValue,
     agent_buffer: Vec<f32>,
     resource_buffer: Vec<f32>,
+    selection_buffer: Vec<f32>,
 }
 
 impl WebGpuBackend {
@@ -51,24 +57,36 @@ impl WebGpuBackend {
             renderer,
             agent_buffer: Vec::new(),
             resource_buffer: Vec::new(),
+            selection_buffer: vec![0.0; crate::render_data::INSTANCE_FLOATS],
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn render(
         &mut self,
         simulation: &Simulation,
         viewport: ViewportTransform,
         time: f32,
         color_lens: ColorLens,
+        trail_persistence: f32,
+        clear_trails: bool,
+        selection: Option<SelectionMarker>,
     ) {
         let agents = simulation.get_agents();
         let resources = simulation.get_resources();
 
         pack_agent_instances(&agents, &mut self.agent_buffer);
         pack_resource_instances(&resources, &mut self.resource_buffer);
+        let has_selection = if let Some(marker) = selection {
+            pack_selection_instance(marker, &mut self.selection_buffer);
+            true
+        } else {
+            false
+        };
 
         let agents_array = unsafe { Float32Array::view(&self.agent_buffer) };
         let resources_array = unsafe { Float32Array::view(&self.resource_buffer) };
+        let selection_array = unsafe { Float32Array::view(&self.selection_buffer) };
 
         if let Err(error) = render_webgpu(
             &self.renderer,
@@ -76,6 +94,8 @@ impl WebGpuBackend {
             agents.len() as u32,
             &resources_array,
             resources.len() as u32,
+            &selection_array,
+            has_selection,
             viewport.world_width,
             viewport.world_height,
             viewport.scale,
@@ -83,6 +103,8 @@ impl WebGpuBackend {
             viewport.center_world_y,
             time,
             color_lens.as_f32(),
+            trail_persistence,
+            clear_trails,
         ) {
             web_sys::console::error_1(&format!("WebGPU render failed: {:?}", error).into());
         }

@@ -27,7 +27,8 @@ The diagrams show the same model visually:
 | [src/ecs/components.rs](../src/ecs/components.rs) | Data-only components, marker tags (`AgentTag`, `ResourceTag`), `Resource` lifecycle, and `FrameEvent`. |
 | [src/ecs/spatial.rs](../src/ecs/spatial.rs) | `SpatialGrid` used for nearby-entity lookups. |
 | [src/ecs/motion.rs](../src/ecs/motion.rs) | `MotionSettings` normalization and steering response curve. |
-| [src/ecs/decisions.rs](../src/ecs/decisions.rs) | Agent perception, threat/prey/mate/food scoring, personal-space avoidance, steering, and energy cost. |
+| [src/ecs/perception.rs](../src/ecs/perception.rs) | Agent perception, threat/prey/mate/food target scoring, and personal-space avoidance. |
+| [src/ecs/movement.rs](../src/ecs/movement.rs) | Single-agent orchestration, steering integration, toroidal wrapping, energy cost, and spawn fade. |
 | [src/ecs/interactions.rs](../src/ecs/interactions.rs) | Resource consumption, predation resolution, death cleanup, and depleted-resource removal. |
 | [src/ecs/reproduction.rs](../src/ecs/reproduction.rs) | Mate eligibility, spatial pairing, offspring inheritance, and parent cooldown updates. |
 | [src/genes.rs](../src/genes.rs) | Re-export of canonical `Genes` plus seeded gene generation and bounded inheritance/mutation. |
@@ -144,7 +145,7 @@ Decision priority is:
 4. Feed from nearby resources or hunt toward the best available resource.
 5. Seek by wandering when no stronger signal is available.
 
-The public state names are current behavior states, not historical transitions: `Seeking`, `Hunting`, `Feeding`, `Fleeing`, `Fighting`, and `Reproducing`. Predator/prey telemetry uses `PREDATOR_TRAIT_THRESHOLD` from [src/ecs/decisions.rs](../src/ecs/decisions.rs) (re-exported from `ecs`) so the UI, headless output, and tests share one classification rule.
+The public state names are current behavior states, not historical transitions: `Seeking`, `Hunting`, `Feeding`, `Fleeing`, `Fighting`, and `Reproducing`. Predator/prey telemetry uses `PREDATOR_TRAIT_THRESHOLD` from [src/ecs/perception.rs](../src/ecs/perception.rs) (re-exported from `ecs`) so the UI, headless output, and tests share one classification rule.
 
 ### Frame Event Ledger
 

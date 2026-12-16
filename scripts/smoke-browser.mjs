@@ -49,6 +49,8 @@ async function checkDesktop(browser) {
     const rect = canvas.getBoundingClientRect();
     return {
       panelState: document.body.dataset.panel,
+      panelInert: document.getElementById("controlPanel").inert,
+      showBtnVisible: !document.getElementById("panelRevealBar").hidden,
       runningState: document.body.dataset.running,
       seed: document.getElementById("seedDisplay")?.textContent?.trim(),
       step: Number(document.getElementById("simStep")?.textContent || "0"),
@@ -63,12 +65,17 @@ async function checkDesktop(browser) {
       rectW: rect.width,
       rectH: rect.height,
       crossOriginIsolated: window.crossOriginIsolated,
+      urlSearch: window.location.search,
     };
   });
 
-  assert.equal(summary.panelState, "open");
+  // Art-first default: simulation starts unobstructed with drawer closed on desktop too
+  assert.equal(summary.panelState, "closed", "desktop should start unobstructed with drawer collapsed");
+  assert.equal(summary.panelInert, true);
+  assert.equal(summary.showBtnVisible, true);
   assert.equal(summary.runningState, "true");
   assert.match(summary.seed ?? "", /^#\d+$/);
+  assert.match(summary.urlSearch, /seed=42/);
   assert.ok(summary.agents > 0, "expected active agents");
   assert.ok(summary.resources > 0, "expected active resources");
   assert.ok(["WebGPU", "WebGL", "Canvas2D"].includes(summary.mode), `unexpected mode: ${summary.mode}`);
@@ -79,6 +86,16 @@ async function checkDesktop(browser) {
   if (summary.crossOriginIsolated) {
     assert.match(summary.workers ?? "", /\d+\s+workers/, `expected worker pool on isolated origin, got ${summary.workers}`);
   }
+
+  if (screenshotDir) {
+    await page.screenshot({ path: join(screenshotDir, "desktop-collapsed.png") });
+  }
+
+  // Open drawer and verify focus + controls
+  await page.click("#showPanelBtn");
+  assert.equal(await page.evaluate(() => document.body.dataset.panel), "open");
+  assert.equal(await page.evaluate(() => document.getElementById("controlPanel").inert), false);
+  assert.equal(await page.evaluate(() => document.activeElement?.id), "hidePanelBtn");
 
   if (screenshotDir) {
     await page.screenshot({ path: join(screenshotDir, "desktop-open.png") });
@@ -92,10 +109,13 @@ async function checkDesktop(browser) {
   const stepped = await page.evaluate(() => Number(document.getElementById("simStep")?.textContent));
   assert.equal(stepped, pausedStep + 1, "Step +1 should advance exactly one tick");
 
-  // Test scenario preset & color lens
+  // Test scenario preset, URL sync, color lens, and trails slider
   await page.selectOption("#scenarioSelect", "arena");
   assert.equal(await page.textContent("#seedDisplay"), "#101");
+  assert.match(await page.evaluate(() => window.location.search), /scenario=arena/);
+  assert.match(await page.evaluate(() => window.location.search), /seed=101/);
   await page.selectOption("#colorModeSelect", "1");
+  assert.match(await page.evaluate(() => window.location.search), /lens=1/);
   await page.click("#playPauseBtn");
   assert.equal(await page.evaluate(() => document.body.dataset.running), "true");
 
@@ -106,20 +126,23 @@ async function checkDesktop(browser) {
   const afterResources = await page.evaluate(() => Number(document.getElementById("resourceCount")?.textContent));
   assert.ok(afterResources >= beforeResources, "clicking canvas should not fail");
 
-  // Test panel hide/show sets inert and preserves focus
+  // Close drawer and verify inert + focus restoration
   await page.click("#hidePanelBtn");
   assert.equal(await page.evaluate(() => document.body.dataset.panel), "closed");
   assert.equal(await page.evaluate(() => document.getElementById("controlPanel").inert), true);
   assert.equal(await page.evaluate(() => document.activeElement?.id), "showPanelBtn");
 
-  if (screenshotDir) {
-    await page.screenshot({ path: join(screenshotDir, "desktop-collapsed.png") });
-  }
-
-  await page.click("#showPanelBtn");
-  assert.equal(await page.evaluate(() => document.body.dataset.panel), "open");
-  assert.equal(await page.evaluate(() => document.getElementById("controlPanel").inert), false);
-  assert.equal(await page.evaluate(() => document.activeElement?.id), "hidePanelBtn");
+  // Test URL parameter boot (?scenario=scarcity&seed=777&lens=2)
+  await page.goto(`${origin}/?scenario=scarcity&seed=777&lens=2`, { waitUntil: "domcontentloaded" });
+  await waitForSimulationReady(page);
+  const seededBoot = await page.evaluate(() => ({
+    seed: document.getElementById("seedDisplay")?.textContent?.trim(),
+    scenario: document.getElementById("scenarioSelect")?.value,
+    lens: document.getElementById("colorModeSelect")?.value,
+  }));
+  assert.equal(seededBoot.seed, "#777");
+  assert.equal(seededBoot.scenario, "scarcity");
+  assert.equal(seededBoot.lens, "2");
 
   assert.deepEqual(errors, [], `Desktop browser errors:\n${errors.join("\n")}`);
   await context.close();

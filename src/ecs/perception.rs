@@ -1,39 +1,38 @@
 use super::{
-    Age, AgentState, AgentStateEnum, AgentTag, EcsWorld, Energy, Genes, MotionSettings, Position,
-    Resource, ResourceTag, SpawnAnimation, Velocity,
+    Age, AgentState, AgentStateEnum, AgentTag, EcsWorld, Energy, Genes, Position, Resource,
+    ResourceTag, SpatialGrid,
 };
 use hecs::{Entity, World};
-use rand::Rng;
 
 pub const PREDATOR_TRAIT_THRESHOLD: f64 = 0.5;
 const ATTACK_DRIVE_THRESHOLD: f64 = 0.55;
 
 #[derive(Clone, Copy)]
-struct NearbyResource {
-    x: f64,
-    y: f64,
-    energy: f64,
-    distance: f64,
+pub(crate) struct NearbyResource {
+    pub(crate) x: f64,
+    pub(crate) y: f64,
+    pub(crate) energy: f64,
+    pub(crate) distance: f64,
 }
 
 #[derive(Clone, Copy)]
-struct NearbyAgent {
-    x: f64,
-    y: f64,
-    distance: f64,
-    energy_current: f64,
-    energy_max: f64,
-    age: f64,
-    last_reproduction: f64,
-    reproduction_threshold: f64,
-    size: f64,
-    aggression: f64,
-    is_predator: f64,
-    hunting_speed: f64,
-    attack_power: f64,
-    defense: f64,
-    stealth: f64,
-    stamina: f64,
+pub(crate) struct NearbyAgent {
+    pub(crate) x: f64,
+    pub(crate) y: f64,
+    pub(crate) distance: f64,
+    pub(crate) energy_current: f64,
+    pub(crate) energy_max: f64,
+    pub(crate) age: f64,
+    pub(crate) last_reproduction: f64,
+    pub(crate) reproduction_threshold: f64,
+    pub(crate) size: f64,
+    pub(crate) aggression: f64,
+    pub(crate) is_predator: f64,
+    pub(crate) hunting_speed: f64,
+    pub(crate) attack_power: f64,
+    pub(crate) defense: f64,
+    pub(crate) stealth: f64,
+    pub(crate) stamina: f64,
 }
 
 impl NearbyAgent {
@@ -57,109 +56,58 @@ impl NearbyAgent {
 }
 
 #[derive(Clone, Copy)]
-struct AgentDecision {
-    state: AgentStateEnum,
-    target: Option<(f64, f64)>,
-    speed_multiplier: f64,
+pub(crate) struct AgentDecision {
+    pub(crate) state: AgentStateEnum,
+    pub(crate) target: Option<(f64, f64)>,
+    pub(crate) speed_multiplier: f64,
 }
 
 #[derive(Clone, Copy)]
-struct DecisionContext {
-    sense_range: f64,
-    consumption_radius: f64,
-    fighting_radius: f64,
-    can_reproduce: bool,
-    own_energy_ratio: f64,
-    own_predator_drive: f64,
-    own_combat_strength: f64,
-    own_aggression: f64,
-    own_hunting_speed: f64,
-    own_stamina: f64,
-    own_stealth: f64,
-    personal_space: f64,
-    pos_x: f64,
-    pos_y: f64,
-    canvas_width: f64,
-    canvas_height: f64,
+pub(crate) struct DecisionContext {
+    pub(crate) sense_range: f64,
+    pub(crate) consumption_radius: f64,
+    pub(crate) fighting_radius: f64,
+    pub(crate) can_reproduce: bool,
+    pub(crate) own_energy_ratio: f64,
+    pub(crate) own_predator_drive: f64,
+    pub(crate) own_combat_strength: f64,
+    pub(crate) own_aggression: f64,
+    pub(crate) own_hunting_speed: f64,
+    pub(crate) own_stamina: f64,
+    pub(crate) own_stealth: f64,
+    pub(crate) personal_space: f64,
+    pub(crate) pos_x: f64,
+    pub(crate) pos_y: f64,
+    pub(crate) canvas_width: f64,
+    pub(crate) canvas_height: f64,
 }
 
-struct SelfSnapshot {
-    sense_range: f64,
-    personal_space: f64,
-    pos_x: f64,
-    pos_y: f64,
-    own_energy_current: f64,
-    own_energy_max: f64,
-    own_age: f64,
-    own_last_reproduction: f64,
-    own_speed: f64,
-    own_size: f64,
-    own_reproduction_threshold: f64,
-    own_aggression: f64,
-    own_is_predator: f64,
-    own_hunting_speed: f64,
-    own_attack_power: f64,
-    own_defense: f64,
-    own_stealth: f64,
-    own_stamina: f64,
+pub(crate) struct SelfSnapshot {
+    pub(crate) sense_range: f64,
+    pub(crate) personal_space: f64,
+    pub(crate) pos_x: f64,
+    pub(crate) pos_y: f64,
+    pub(crate) own_energy_current: f64,
+    pub(crate) own_energy_max: f64,
+    pub(crate) own_age: f64,
+    pub(crate) own_last_reproduction: f64,
+    pub(crate) own_speed: f64,
+    pub(crate) own_size: f64,
+    pub(crate) own_reproduction_threshold: f64,
+    pub(crate) own_aggression: f64,
+    pub(crate) own_is_predator: f64,
+    pub(crate) own_hunting_speed: f64,
+    pub(crate) own_attack_power: f64,
+    pub(crate) own_defense: f64,
+    pub(crate) own_stealth: f64,
+    pub(crate) own_stamina: f64,
 }
 
 pub(crate) fn combat_strength(attack_power: f64, defense: f64, size: f64, stamina: f64) -> f64 {
     attack_power * 1.2 + defense * 0.8 + size + stamina * 0.3
 }
 
-pub(crate) fn update_single_agent(
-    ecs_world: &mut EcsWorld,
-    entity: Entity,
-    delta_time: f64,
-    canvas_width: f64,
-    canvas_height: f64,
-    motion_settings: MotionSettings,
-) {
-    let motion_settings = motion_settings.normalized();
-    let Some(snapshot) = read_self_snapshot(&ecs_world.world, entity) else {
-        return;
-    };
-
-    let (nearby_resources, nearby_agents) = collect_nearby_percepts(
-        &ecs_world.world,
-        &ecs_world.spatial_grid,
-        entity,
-        snapshot.pos_x,
-        snapshot.pos_y,
-        snapshot.sense_range,
-    );
-
-    let context = build_decision_context(&snapshot, canvas_width, canvas_height);
-    let decision = choose_agent_decision(&nearby_resources, &nearby_agents, context);
-    let (avoidance_dx, avoidance_dy) = compute_avoidance(
-        &nearby_agents,
-        snapshot.pos_x,
-        snapshot.pos_y,
-        snapshot.personal_space,
-    );
-
-    let random_turn = ecs_world.rng.random::<f64>() < motion_settings.wander_probability();
-    let random_turn_angle = ecs_world.rng.random_range(0.0..2.0 * std::f64::consts::PI);
-    let fallback_angle = ecs_world.rng.random_range(0.0..2.0 * std::f64::consts::PI);
-
-    apply_agent_step(
-        &mut ecs_world.world,
-        entity,
-        delta_time,
-        canvas_width,
-        canvas_height,
-        motion_settings,
-        decision,
-        (avoidance_dx, avoidance_dy),
-        random_turn,
-        random_turn_angle,
-        fallback_angle,
-        snapshot.own_speed,
-    );
-}
-
-fn read_self_snapshot(world: &World, entity: Entity) -> Option<SelfSnapshot> {
+pub(crate) fn read_self_snapshot(world: &World, entity: Entity) -> Option<SelfSnapshot> {
     let entity_ref = world.entity(entity).ok()?;
     let genes = entity_ref.get::<&Genes>()?;
     let pos = entity_ref.get::<&Position>()?;
@@ -189,9 +137,9 @@ fn read_self_snapshot(world: &World, entity: Entity) -> Option<SelfSnapshot> {
     })
 }
 
-fn collect_nearby_percepts(
+pub(crate) fn collect_nearby_percepts(
     world: &World,
-    spatial_grid: &super::SpatialGrid,
+    spatial_grid: &SpatialGrid,
     self_entity: Entity,
     pos_x: f64,
     pos_y: f64,
@@ -273,7 +221,7 @@ fn collect_nearby_percepts(
     (nearby_resources, nearby_agents)
 }
 
-fn build_decision_context(
+pub(crate) fn build_decision_context(
     snapshot: &SelfSnapshot,
     canvas_width: f64,
     canvas_height: f64,
@@ -318,7 +266,7 @@ fn build_decision_context(
     }
 }
 
-fn choose_agent_decision(
+pub(crate) fn choose_agent_decision(
     nearby_resources: &[NearbyResource],
     nearby_agents: &[NearbyAgent],
     context: DecisionContext,
@@ -524,7 +472,7 @@ fn choose_resource_decision(
     })
 }
 
-fn compute_avoidance(
+pub(crate) fn compute_avoidance(
     nearby_agents: &[NearbyAgent],
     pos_x: f64,
     pos_y: f64,
@@ -545,142 +493,6 @@ fn compute_avoidance(
     }
 
     (avoidance_dx, avoidance_dy)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn apply_agent_step(
-    world: &mut World,
-    entity: Entity,
-    delta_time: f64,
-    canvas_width: f64,
-    canvas_height: f64,
-    motion_settings: MotionSettings,
-    decision: AgentDecision,
-    avoidance: (f64, f64),
-    random_turn: bool,
-    random_turn_angle: f64,
-    fallback_angle: f64,
-    own_speed: f64,
-) {
-    {
-        let Ok((pos, vel, energy, age, state, genes)) = world.query_one_mut::<(
-            &mut Position,
-            &mut Velocity,
-            &mut Energy,
-            &mut Age,
-            &mut AgentState,
-            &Genes,
-        )>(entity) else {
-            return;
-        };
-
-        age.value += delta_time;
-
-        let base_energy_cost = (genes.size * 0.08 + genes.speed * 0.04) * delta_time;
-        let metabolism_factor = genes.metabolism;
-        let environmental_factor = 1.0 + (pos.x / canvas_width + pos.y / canvas_height) * 0.001;
-        let action_factor = match decision.state {
-            AgentStateEnum::Fleeing | AgentStateEnum::Fighting => 1.25,
-            AgentStateEnum::Hunting => 1.1,
-            AgentStateEnum::Reproducing => 1.05,
-            AgentStateEnum::Feeding | AgentStateEnum::Seeking => 1.0,
-        };
-        let total_energy_cost =
-            base_energy_cost * metabolism_factor * environmental_factor * action_factor;
-        energy.current -= total_energy_cost / genes.energy_efficiency;
-
-        state.state = decision.state;
-        let base_speed = genes.speed * motion_settings.speed_scale;
-        let mut desired_dx = vel.dx;
-        let mut desired_dy = vel.dy;
-        let mut has_desired_velocity = false;
-
-        if let Some((tx, ty)) = decision.target {
-            state.target_x = Some(tx);
-            state.target_y = Some(ty);
-
-            let dx = tx - pos.x;
-            let dy = ty - pos.y;
-            let distance = (dx * dx + dy * dy).sqrt();
-            if distance > 0.0 {
-                let target_speed = base_speed * decision.speed_multiplier;
-                desired_dx = (dx / distance) * target_speed;
-                desired_dy = (dy / distance) * target_speed;
-                has_desired_velocity = true;
-            }
-        } else {
-            state.target_x = None;
-            state.target_y = None;
-
-            if random_turn {
-                desired_dx = random_turn_angle.cos() * base_speed;
-                desired_dy = random_turn_angle.sin() * base_speed;
-                has_desired_velocity = true;
-            }
-
-            let current_speed = (vel.dx * vel.dx + vel.dy * vel.dy).sqrt();
-            if current_speed < base_speed * 0.5 {
-                desired_dx = fallback_angle.cos() * base_speed;
-                desired_dy = fallback_angle.sin() * base_speed;
-                has_desired_velocity = true;
-            } else if !has_desired_velocity && current_speed > 0.0 {
-                desired_dx = (vel.dx / current_speed) * base_speed;
-                desired_dy = (vel.dy / current_speed) * base_speed;
-                has_desired_velocity = true;
-            }
-        }
-
-        let (avoidance_dx, avoidance_dy) = avoidance;
-        let avoidance_strength = (avoidance_dx * avoidance_dx + avoidance_dy * avoidance_dy).sqrt();
-        if avoidance_strength > 0.0 {
-            desired_dx += avoidance_dx * base_speed * 0.4;
-            desired_dy += avoidance_dy * base_speed * 0.4;
-            has_desired_velocity = true;
-        }
-
-        if has_desired_velocity {
-            let mut steering_response = motion_settings.steering_response();
-            if matches!(
-                decision.state,
-                AgentStateEnum::Fleeing | AgentStateEnum::Fighting
-            ) {
-                steering_response = (steering_response * 1.3).min(0.68);
-            }
-
-            vel.dx += (desired_dx - vel.dx) * steering_response;
-            vel.dy += (desired_dy - vel.dy) * steering_response;
-        }
-
-        let current_speed = (vel.dx * vel.dx + vel.dy * vel.dy).sqrt();
-        let max_speed =
-            own_speed * motion_settings.speed_scale * decision.speed_multiplier.max(1.0) * 1.35;
-        if current_speed > max_speed {
-            vel.dx = (vel.dx / current_speed) * max_speed;
-            vel.dy = (vel.dy / current_speed) * max_speed;
-        }
-
-        pos.x += vel.dx * delta_time;
-        pos.y += vel.dy * delta_time;
-
-        if pos.x < 0.0 {
-            pos.x = canvas_width;
-        }
-        if pos.x > canvas_width {
-            pos.x = 0.0;
-        }
-        if pos.y < 0.0 {
-            pos.y = canvas_height;
-        }
-        if pos.y > canvas_height {
-            pos.y = 0.0;
-        }
-    }
-
-    if let Ok(mut spawn_anim) = world.get::<&mut SpawnAnimation>(entity) {
-        if spawn_anim.fade < 1.0 {
-            spawn_anim.fade = (spawn_anim.fade + delta_time * 3.0).min(1.0);
-        }
-    }
 }
 
 #[cfg(test)]
@@ -715,37 +527,6 @@ mod tests {
         assert_eq!(state.state, AgentStateEnum::Hunting);
         assert_eq!(state.target_x, Some(120.0));
         assert_eq!(state.target_y, Some(50.0));
-    }
-
-    #[test]
-    fn smooth_motion_turns_toward_targets_without_snapping() {
-        let mut world =
-            EcsWorld::new_with_population_and_seed(100.0, 100.0, 10, 10, 0, 0, Some(11));
-        let agent = world.spawn_agent(50.0, 50.0, baseline_genes(), 0);
-        spawn_test_resource(&mut world, 80.0, 50.0);
-
-        {
-            let mut velocity = world
-                .world
-                .get::<&mut Velocity>(agent)
-                .expect("agent velocity");
-            velocity.dx = 0.0;
-            velocity.dy = 2.0;
-        }
-
-        world.update_spatial_grid();
-        world.update_single_agent_optimized_with_motion(
-            agent,
-            1.0 / 60.0,
-            100.0,
-            100.0,
-            MotionSettings::new(1.0, 1.0, 0.0),
-        );
-
-        let velocity = world.world.get::<&Velocity>(agent).expect("agent velocity");
-        assert!(velocity.dx > 0.0);
-        assert!(velocity.dx < 0.5);
-        assert!(velocity.dy > 1.0);
     }
 
     #[test]
@@ -816,40 +597,5 @@ mod tests {
         let state = world.world.get::<&AgentState>(first).expect("agent state");
         assert_eq!(state.state, AgentStateEnum::Reproducing);
         assert!(state.target_x.is_some());
-    }
-
-    #[test]
-    fn agent_wraps_across_world_bounds_and_spends_energy() {
-        let mut world =
-            EcsWorld::new_with_population_and_seed(100.0, 100.0, 10, 10, 0, 0, Some(22));
-        let agent = world.spawn_agent(99.5, 50.0, baseline_genes(), 0);
-        {
-            let mut vel = world
-                .world
-                .get::<&mut Velocity>(agent)
-                .expect("agent velocity");
-            vel.dx = 12.0;
-            vel.dy = 0.0;
-        }
-        let initial_energy = world.world.get::<&Energy>(agent).expect("energy").current;
-
-        world.update_spatial_grid();
-        world.update_single_agent_optimized_with_motion(
-            agent,
-            0.5,
-            100.0,
-            100.0,
-            MotionSettings::new(0.5, 1.0, 0.0),
-        );
-
-        let pos = world.world.get::<&Position>(agent).expect("position");
-        let energy = world.world.get::<&Energy>(agent).expect("energy");
-        assert!(pos.x >= 0.0 && pos.x <= 100.0);
-        assert!(energy.current < initial_energy);
-        let spawn = world
-            .world
-            .get::<&SpawnAnimation>(agent)
-            .expect("spawn anim");
-        assert!(spawn.fade > 0.0);
     }
 }

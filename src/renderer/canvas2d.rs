@@ -1,5 +1,5 @@
 use crate::ecs::PREDATOR_TRAIT_THRESHOLD;
-use crate::render_data::{agent_hsl_for_lens, ColorLens, ViewportTransform};
+use crate::render_data::{agent_hsl_for_lens, ColorLens, SelectionMarker, ViewportTransform};
 use crate::simulation::Simulation;
 use wasm_bindgen::JsCast;
 use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement};
@@ -25,10 +25,12 @@ impl Canvas2dBackend {
         simulation: &Simulation,
         viewport: ViewportTransform,
         color_lens: ColorLens,
+        trail_persistence: f32,
+        selection: Option<SelectionMarker>,
     ) {
         let ctx = &self.ctx;
 
-        ctx.set_fill_style_str("#040914");
+        ctx.set_fill_style_str("#04070e");
         ctx.fill_rect(
             0.0,
             0.0,
@@ -56,7 +58,11 @@ impl Canvas2dBackend {
 
         let agents = simulation.get_agents();
         for agent in &agents {
-            self.draw_agent(agent, color_lens);
+            self.draw_agent(agent, color_lens, trail_persistence);
+        }
+
+        if let Some(marker) = selection {
+            self.draw_selection_ring(marker, viewport.scale);
         }
 
         ctx.restore();
@@ -126,7 +132,12 @@ impl Canvas2dBackend {
         ctx.fill();
     }
 
-    fn draw_agent(&self, agent: &crate::agent::Agent, color_lens: ColorLens) {
+    fn draw_agent(
+        &self,
+        agent: &crate::agent::Agent,
+        color_lens: ColorLens,
+        trail_persistence: f32,
+    ) {
         let ctx = &self.ctx;
         let energy_ratio = if agent.max_energy > 0.0 {
             (agent.energy / agent.max_energy).clamp(0.0, 1.0)
@@ -136,7 +147,8 @@ impl Canvas2dBackend {
         let radius = (agent.genes.size * 9.5 * energy_ratio.max(0.22)).max(2.2);
         let (hue, sat, light) = agent_hsl_for_lens(agent, color_lens);
         let alpha = (0.50 + energy_ratio * 0.45) * (0.60 + agent.spawn_fade.clamp(0.0, 1.0) * 0.40);
-        let angle = if agent.dx.abs() > 0.0001 || agent.dy.abs() > 0.0001 {
+        let speed = (agent.dx * agent.dx + agent.dy * agent.dy).sqrt();
+        let angle = if speed > 0.0001 {
             agent.dy.atan2(agent.dx)
         } else {
             0.0
@@ -151,6 +163,26 @@ impl Canvas2dBackend {
         ctx.save();
         let _ = ctx.translate(agent.x, agent.y);
         let _ = ctx.rotate(angle);
+
+        if trail_persistence > 0.05 && speed > 0.35 {
+            let tail_scale = f64::from(trail_persistence.clamp(0.0, 0.95));
+            let tail_rx = rx * (1.1 + (speed * 0.35).min(1.6)) * tail_scale;
+            ctx.set_fill_style_str(&format!(
+                "hsla({hue:.1}, {sat:.0}%, {light:.1}%, {:.3})",
+                alpha * 0.22 * tail_scale
+            ));
+            ctx.begin_path();
+            let _ = ctx.ellipse(
+                -tail_rx * 0.65,
+                0.0,
+                tail_rx,
+                ry * 0.45,
+                0.0,
+                0.0,
+                std::f64::consts::TAU,
+            );
+            ctx.fill();
+        }
 
         ctx.set_fill_style_str(&format!(
             "hsla({hue:.1}, {sat:.0}%, {light:.1}%, {:.3})",
@@ -184,5 +216,21 @@ impl Canvas2dBackend {
         ctx.fill();
 
         ctx.restore();
+    }
+
+    fn draw_selection_ring(&self, marker: SelectionMarker, scale: f32) {
+        let ctx = &self.ctx;
+        let radius = f64::from((marker.radius * 2.2).max(15.0));
+        ctx.set_stroke_style_str("rgba(88, 216, 232, 0.88)");
+        ctx.set_line_width(1.6 / f64::from(scale.max(0.25)));
+        ctx.begin_path();
+        let _ = ctx.arc(
+            f64::from(marker.x),
+            f64::from(marker.y),
+            radius,
+            0.0,
+            std::f64::consts::TAU,
+        );
+        ctx.stroke();
     }
 }

@@ -46,6 +46,9 @@ const SCENARIOS = {
   },
 };
 
+const MAX_HISTORY_SAMPLES = 160;
+const WORLD_FIT_PADDING = 0.985;
+
 const state = {
   simulation: null,
   processor: null,
@@ -61,6 +64,8 @@ const state = {
   tool: "feed",
   renderingMode: "-",
   renderingDetail: "",
+  history: [],
+  lastSampleStep: -1,
 };
 
 const dom = {
@@ -71,7 +76,6 @@ const dom = {
   showPanelBtn: document.getElementById("showPanelBtn"),
   panelRevealBar: document.getElementById("panelRevealBar"),
   playPauseBtn: document.getElementById("playPauseBtn"),
-  hudPlayPauseBtn: document.getElementById("hudPlayPauseBtn"),
   stepBtn: document.getElementById("stepBtn"),
   resetBtn: document.getElementById("resetBtn"),
   fitViewBtn: document.getElementById("fitViewBtn"),
@@ -80,7 +84,10 @@ const dom = {
   scenarioSelect: document.getElementById("scenarioSelect"),
   rerollSeedBtn: document.getElementById("rerollSeedBtn"),
   seedDisplay: document.getElementById("seedDisplay"),
+  copyLinkBtn: document.getElementById("copyLinkBtn"),
   colorModeSelect: document.getElementById("colorModeSelect"),
+  trailPersistence: document.getElementById("trailPersistence"),
+  trailPersistenceValue: document.getElementById("trailPersistenceValue"),
   simTempo: document.getElementById("simTempo"),
   simTempoValue: document.getElementById("simTempoValue"),
   motionSmoothness: document.getElementById("motionSmoothness"),
@@ -93,9 +100,20 @@ const dom = {
   foodGrowthValue: document.getElementById("foodGrowthValue"),
   birthRate: document.getElementById("birthRate"),
   birthRateValue: document.getElementById("birthRateValue"),
-  hudAgents: document.getElementById("hudAgents"),
-  hudGen: document.getElementById("hudGen"),
-  hudMode: document.getElementById("hudMode"),
+  sparklineCanvas: document.getElementById("sparklineCanvas"),
+  inspectorEmpty: document.getElementById("inspectorEmpty"),
+  inspectorCard: document.getElementById("inspectorCard"),
+  clearInspectBtn: document.getElementById("clearInspectBtn"),
+  inspectSwatch: document.getElementById("inspectSwatch"),
+  inspectRole: document.getElementById("inspectRole"),
+  inspectMeta: document.getElementById("inspectMeta"),
+  inspectKills: document.getElementById("inspectKills"),
+  inspectEnergy: document.getElementById("inspectEnergy"),
+  inspectAge: document.getElementById("inspectAge"),
+  inspectSpeed: document.getElementById("inspectSpeed"),
+  inspectSize: document.getElementById("inspectSize"),
+  inspectAggression: document.getElementById("inspectAggression"),
+  inspectSense: document.getElementById("inspectSense"),
   renderingMode: document.getElementById("renderingMode"),
   renderingDetail: document.getElementById("renderingDetail"),
   workerStatus: document.getElementById("workerStatus"),
@@ -114,6 +132,11 @@ function setPanelOpen(open, restoreFocus = false) {
   dom.hidePanelBtn.setAttribute("aria-expanded", String(open));
   dom.showPanelBtn.setAttribute("aria-expanded", String(open));
 
+  if (open) {
+    drawSparkline();
+    refreshInspector();
+  }
+
   if (restoreFocus) {
     if (open) {
       dom.hidePanelBtn.focus();
@@ -128,9 +151,7 @@ function updateRunningUi(running) {
   document.body.dataset.running = running ? "true" : "false";
   const label = running ? "Pause" : "Resume";
   dom.playPauseBtn.textContent = label;
-  dom.hudPlayPauseBtn.textContent = label;
   dom.playPauseBtn.setAttribute("aria-label", `${label} simulation`);
-  dom.hudPlayPauseBtn.setAttribute("aria-label", `${label} simulation`);
   dom.stepBtn.disabled = running || !state.simulation;
 }
 
@@ -147,12 +168,26 @@ function syncRangeProgress(input, outputEl, formatter) {
 }
 
 function syncAllSliders() {
+  syncRangeProgress(dom.trailPersistence, dom.trailPersistenceValue, (v) =>
+    v === 0 ? "Off" : `${v}%`,
+  );
   syncRangeProgress(dom.simTempo, dom.simTempoValue, (v) => `${(v / 100).toFixed(2)}×`);
   syncRangeProgress(dom.motionSmoothness, dom.motionSmoothnessValue, (v) => `${v}%`);
   syncRangeProgress(dom.motionSpeed, dom.motionSpeedValue, (v) => `${v}%`);
   syncRangeProgress(dom.motionWander, dom.motionWanderValue, (v) => `${v}%`);
   syncRangeProgress(dom.foodGrowth, dom.foodGrowthValue, (v) => `${v}%`);
   syncRangeProgress(dom.birthRate, dom.birthRateValue, (v) => `${v}%`);
+}
+
+function applyTrailControl() {
+  syncRangeProgress(dom.trailPersistence, dom.trailPersistenceValue, (v) =>
+    v === 0 ? "Off" : `${v}%`,
+  );
+  if (!state.simulation) return;
+  state.simulation.set_trail_persistence(Number(dom.trailPersistence.value) / 100);
+  if (!state.isRunning) {
+    state.simulation.render_only();
+  }
 }
 
 function applyMotionControls() {
@@ -216,9 +251,147 @@ function resizeCanvas() {
   }
 }
 
+function readInitialQueryParams() {
+  const params = new URLSearchParams(window.location.search);
+  const scenarioRaw = params.get("scenario");
+  const scenario = scenarioRaw && Object.hasOwn(SCENARIOS, scenarioRaw) ? scenarioRaw : "balanced";
+
+  const seedRaw = params.get("seed");
+  let seed = undefined;
+  if (seedRaw !== null && /^\d+$/.test(seedRaw.trim())) {
+    const parsed = Number(seedRaw.trim());
+    if (Number.isSafeInteger(parsed) && parsed >= 0) {
+      seed = parsed;
+    }
+  }
+
+  const lensRaw = params.get("lens");
+  const lens = lensRaw !== null && ["0", "1", "2", "3"].includes(lensRaw) ? lensRaw : "0";
+  return { scenario, seed, lens };
+}
+
+function syncShareUrl() {
+  if (!state.simulation) return;
+  const url = new URL(window.location.href);
+  url.searchParams.set("scenario", dom.scenarioSelect.value);
+  url.searchParams.set("seed", state.simulation.get_seed_text());
+  if (dom.colorModeSelect.value !== "0") {
+    url.searchParams.set("lens", dom.colorModeSelect.value);
+  } else {
+    url.searchParams.delete("lens");
+  }
+  try {
+    window.history.replaceState(null, "", url);
+  } catch {}
+}
+
 function updateSeedBadge() {
   if (!state.simulation) return;
   dom.seedDisplay.textContent = `#${state.simulation.get_seed_text()}`;
+  syncShareUrl();
+}
+
+function recordHistorySample(stats) {
+  const step = stats.step ?? 0;
+  if (state.history.length > 0 && step - state.lastSampleStep < 4 && step >= state.lastSampleStep) {
+    return;
+  }
+  state.lastSampleStep = step;
+  state.history.push({
+    agents: stats.agent_count ?? 0,
+    resources: stats.resource_count ?? 0,
+    speed: stats.average_speed ?? 0,
+  });
+  if (state.history.length > MAX_HISTORY_SAMPLES) {
+    state.history.shift();
+  }
+  if (document.body.dataset.panel === "open") {
+    drawSparkline();
+  }
+}
+
+function drawSparkline() {
+  const canvas = dom.sparklineCanvas;
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  // Subtle horizontal reference guides
+  ctx.strokeStyle = "rgba(214, 227, 248, 0.1)";
+  ctx.lineWidth = 1;
+  for (const frac of [0.25, 0.5, 0.75]) {
+    const y = Math.round(h * frac) + 0.5;
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(w, y);
+    ctx.stroke();
+  }
+
+  const samples = state.history;
+  if (samples.length < 2) return;
+
+  const maxAgents = Math.max(100, ...samples.map((s) => s.agents));
+  const maxResources = Math.max(100, ...samples.map((s) => s.resources));
+  const maxSpeed = Math.max(2.6, ...samples.map((s) => s.speed));
+
+  const plotSeries = (selector, maxVal, color, lineWidth = 1.6) => {
+    ctx.beginPath();
+    for (let i = 0; i < samples.length; i += 1) {
+      const x = (i / (samples.length - 1)) * (w - 4) + 2;
+      const ratio = Math.min(Math.max(selector(samples[i]) / maxVal, 0), 1);
+      const y = h - 5 - ratio * (h - 10);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = color;
+    ctx.lineWidth = lineWidth;
+    ctx.lineJoin = "round";
+    ctx.stroke();
+  };
+
+  plotSeries((s) => s.resources, maxResources, "rgba(107, 224, 146, 0.85)", 1.4);
+  plotSeries((s) => s.speed, maxSpeed, "rgba(235, 183, 120, 0.9)", 1.4);
+  plotSeries((s) => s.agents, maxAgents, "#58d8e8", 1.9);
+}
+
+function refreshInspector() {
+  if (!state.simulation) return;
+  const inspected = state.simulation.get_selected_agent();
+  if (!inspected) {
+    dom.inspectorCard.hidden = true;
+    dom.clearInspectBtn.hidden = true;
+    dom.inspectorEmpty.hidden = false;
+    return;
+  }
+
+  dom.inspectorEmpty.hidden = true;
+  dom.inspectorCard.hidden = false;
+  dom.clearInspectBtn.hidden = false;
+
+  const hue = Math.round(inspected.genes?.color_hue ?? 190);
+  dom.inspectSwatch.style.background = `hsl(${hue}, 82%, 58%)`;
+  dom.inspectRole.textContent = inspected.is_predator ? "Predator" : "Forager";
+  dom.inspectMeta.textContent = `Gen ${inspected.generation} · ${inspected.state}`;
+  dom.inspectKills.textContent = `${inspected.kills} ${inspected.kills === 1 ? "kill" : "kills"}`;
+  dom.inspectEnergy.textContent = `${Math.round(inspected.energy)}/${Math.round(inspected.max_energy)}`;
+  dom.inspectAge.textContent = `${Math.round(inspected.age)}`;
+  dom.inspectSpeed.textContent = `${(inspected.genes?.speed ?? 0).toFixed(2)}`;
+  dom.inspectSize.textContent = `${(inspected.genes?.size ?? 0).toFixed(2)}`;
+  dom.inspectAggression.textContent = `${Math.round((inspected.genes?.aggression ?? 0) * 100)}%`;
+  dom.inspectSense.textContent = `${Math.round(inspected.genes?.sense_range ?? 0)}`;
+}
+
+function clearSelection() {
+  if (!state.simulation) return;
+  state.simulation.select_agent(undefined);
+  refreshInspector();
+  if (!state.isRunning) {
+    state.simulation.render_only();
+  }
 }
 
 function updateStats(stats) {
@@ -228,12 +401,10 @@ function updateStats(stats) {
   };
   const count = (value) => value ?? 0;
 
-  const agents = count(stats.agent_count);
-  const maxGen = count(stats.max_generation);
-  setText("agentCount", agents);
+  setText("agentCount", count(stats.agent_count));
   setText("resourceCount", count(stats.resource_count));
   setText("totalEnergy", Math.round(count(stats.total_energy)));
-  setText("maxGen", maxGen);
+  setText("maxGen", count(stats.max_generation));
   setText("totalKills", count(stats.total_kills));
   setText("totalBirths", count(stats.total_birth_events));
   setText("predatorAgents", count(stats.predator_agents));
@@ -247,8 +418,10 @@ function updateStats(stats) {
   setText("avgAge", Math.round(count(stats.average_age)));
   setText("simStep", count(stats.step));
 
-  dom.hudAgents.textContent = `${agents} agents`;
-  dom.hudGen.textContent = `Gen ${maxGen}`;
+  recordHistorySample(stats);
+  if (document.body.dataset.panel === "open") {
+    refreshInspector();
+  }
 }
 
 function updateFPS() {
@@ -257,7 +430,8 @@ function updateFPS() {
   state.frameCount += 1;
   if (elapsed >= 500) {
     const fps = Math.round((state.frameCount * 1000) / elapsed);
-    document.getElementById("fps").textContent = fps;
+    const fpsEl = document.getElementById("fps");
+    if (fpsEl) fpsEl.textContent = fps;
     state.frameCount = 0;
     state.lastFpsTime = now;
   }
@@ -335,6 +509,8 @@ function applyScenario(key, customSeed = undefined) {
   if (!state.simulation) return;
   const preset = SCENARIOS[key] ?? SCENARIOS.balanced;
   const seed = customSeed === undefined ? preset.seed : customSeed;
+  state.history = [];
+  state.lastSampleStep = -1;
   state.simulation.reset_with_scenario(
     preset.agents,
     preset.resources,
@@ -344,15 +520,18 @@ function applyScenario(key, customSeed = undefined) {
   );
   applyMotionControls();
   applyEcologyControls();
+  applyTrailControl();
   state.simulation.set_color_mode(Number(dom.colorModeSelect.value));
   resetCamera();
   updateSeedBadge();
   updateStats(state.simulation.get_stats());
+  refreshInspector();
   refreshBanner();
 }
 
-function handleCanvasInteraction(clientX, clientY) {
+function handleCanvasInteraction(clientX, clientY, toolOverride = null) {
   if (!state.simulation) return;
+  const activeTool = toolOverride ?? state.tool;
   const rect = dom.canvas.getBoundingClientRect();
   const dprX = dom.canvas.width / Math.max(rect.width, 1);
   const dprY = dom.canvas.height / Math.max(rect.height, 1);
@@ -366,13 +545,21 @@ function handleCanvasInteraction(clientX, clientY) {
     dom.canvas.height,
   );
 
-  if (state.tool === "spawn") {
+  if (activeTool === "inspect") {
+    const pickRadius = 26 / Math.max(state.camera.zoom, 0.5);
+    const pickedId = state.simulation.pick_agent_at(wx, wy, pickRadius);
+    if (pickedId && document.body.dataset.panel !== "open") {
+      setPanelOpen(true, false);
+    }
+    refreshInspector();
+  } else if (activeTool === "spawn") {
     state.simulation.add_agent(wx, wy);
-  } else if (state.tool === "feed") {
+    updateStats(state.simulation.get_stats());
+  } else if (activeTool === "feed") {
     state.simulation.add_resource(wx, wy);
+    updateStats(state.simulation.get_stats());
   }
 
-  updateStats(state.simulation.get_stats());
   if (!state.isRunning) {
     state.simulation.render_only();
   }
@@ -417,7 +604,7 @@ function setupCanvasInteractions() {
       Math.min(
         dom.canvas.width / state.simulation.get_world_width(),
         dom.canvas.height / state.simulation.get_world_height(),
-      ) * 0.96;
+      ) * WORLD_FIT_PADDING;
     const effectiveScale = Math.max(fitScale * state.camera.zoom, 0.01);
     const dx = ((e.clientX - state.pointer.lastX) * dpr) / effectiveScale;
     const dy = ((e.clientY - state.pointer.lastY) * dpr) / effectiveScale;
@@ -439,15 +626,13 @@ function setupCanvasInteractions() {
       dom.canvas.releasePointerCapture(e.pointerId);
     } catch {}
 
-    if (wasTap && state.tool !== "pan") {
-      if (e.shiftKey && state.tool === "feed") {
-        const prevTool = state.tool;
-        state.tool = "spawn";
-        handleCanvasInteraction(e.clientX, e.clientY);
-        state.tool = prevTool;
-      } else {
-        handleCanvasInteraction(e.clientX, e.clientY);
-      }
+    if (!wasTap) return;
+    if (e.altKey) {
+      handleCanvasInteraction(e.clientX, e.clientY, "inspect");
+    } else if (e.shiftKey && state.tool === "feed") {
+      handleCanvasInteraction(e.clientX, e.clientY, "spawn");
+    } else if (state.tool !== "pan") {
+      handleCanvasInteraction(e.clientX, e.clientY);
     }
   };
 
@@ -459,7 +644,6 @@ function setupControls() {
   dom.hidePanelBtn.addEventListener("click", () => setPanelOpen(false, true));
   dom.showPanelBtn.addEventListener("click", () => setPanelOpen(true, true));
   dom.playPauseBtn.addEventListener("click", togglePlayPause);
-  dom.hudPlayPauseBtn.addEventListener("click", togglePlayPause);
   dom.stepBtn.addEventListener("click", () => {
     if (!state.isRunning) {
       stepOnce();
@@ -472,12 +656,31 @@ function setupControls() {
     applyScenario(dom.scenarioSelect.value, freshSeed);
   });
 
+  dom.copyLinkBtn.addEventListener("click", async () => {
+    syncShareUrl();
+    const shareUrl = window.location.href;
+    const prevLabel = dom.copyLinkBtn.textContent;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      dom.copyLinkBtn.textContent = "Copied";
+    } catch {
+      dom.copyLinkBtn.textContent = "Ready";
+    }
+    window.setTimeout(() => {
+      dom.copyLinkBtn.textContent = prevLabel;
+    }, 1500);
+  });
+
+  dom.clearInspectBtn.addEventListener("click", clearSelection);
+
   dom.colorModeSelect.addEventListener("change", () => {
     if (!state.simulation) return;
     state.simulation.set_color_mode(Number(dom.colorModeSelect.value));
+    syncShareUrl();
     if (!state.isRunning) state.simulation.render_only();
   });
 
+  dom.trailPersistence.addEventListener("input", applyTrailControl);
   dom.fitViewBtn.addEventListener("click", resetCamera);
   dom.zoomInBtn.addEventListener("click", () => zoomBy(1.25));
   dom.zoomOutBtn.addEventListener("click", () => zoomBy(0.8));
@@ -514,8 +717,12 @@ function setupControls() {
       setPanelOpen(document.body.dataset.panel !== "open", true);
     } else if (e.key === "f" || e.key === "F") {
       resetCamera();
-    } else if (e.key === "Escape" && document.body.dataset.panel === "open") {
-      setPanelOpen(false, true);
+    } else if (e.key === "Escape") {
+      if (document.body.dataset.panel === "open") {
+        setPanelOpen(false, true);
+      } else {
+        clearSelection();
+      }
     }
   });
 }
@@ -555,8 +762,18 @@ async function initializeWorkerThreads() {
 }
 
 async function main() {
-  const isCompactViewport = window.matchMedia("(max-width: 720px)").matches;
-  setPanelOpen(!isCompactViewport, false);
+  // Art-first default: keep the simulation canvas completely unobstructed on load.
+  setPanelOpen(false, false);
+
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (reducedMotion) {
+    dom.trailPersistence.value = "0";
+  }
+
+  const initialQuery = readInitialQueryParams();
+  dom.scenarioSelect.value = initialQuery.scenario;
+  dom.colorModeSelect.value = initialQuery.lens;
+
   syncAllSliders();
   setupControls();
   setupCanvasInteractions();
@@ -570,11 +787,29 @@ async function main() {
     state.processor = new ParallelProcessor();
     dom.workerStatus.textContent = "Checking...";
 
-    const defaultPreset = SCENARIOS[dom.scenarioSelect.value] ?? SCENARIOS.balanced;
-    state.simulation = await createEvoOneSimulation("canvas", defaultPreset.seed);
+    const preset = SCENARIOS[dom.scenarioSelect.value] ?? SCENARIOS.balanced;
+    const initialSeed = initialQuery.seed === undefined ? preset.seed : initialQuery.seed;
+    state.simulation = await createEvoOneSimulation("canvas", initialSeed ?? undefined);
+
+    if (
+      preset.agents !== 500 ||
+      preset.resources !== 500 ||
+      preset.maxAgents !== 5000 ||
+      preset.maxResources !== 2000
+    ) {
+      state.simulation.reset_with_scenario(
+        preset.agents,
+        preset.resources,
+        preset.maxAgents,
+        preset.maxResources,
+        initialSeed ?? undefined,
+      );
+    }
+
     applyMotionControls();
     applyEcologyControls();
     applyTempoControl();
+    applyTrailControl();
     state.simulation.set_color_mode(Number(dom.colorModeSelect.value));
 
     state.renderingMode = state.simulation.get_rendering_mode();
@@ -582,7 +817,6 @@ async function main() {
 
     dom.renderingMode.textContent = state.renderingMode;
     dom.renderingDetail.textContent = state.renderingDetail;
-    dom.hudMode.textContent = state.renderingMode;
 
     const rendererCard = dom.renderingMode.closest(".stat-card");
     if (rendererCard) {
@@ -591,18 +825,19 @@ async function main() {
 
     updateSeedBadge();
     updateStats(state.simulation.get_stats());
+    refreshInspector();
     state.simulation.render_only();
 
     dom.playPauseBtn.disabled = false;
-    dom.hudPlayPauseBtn.disabled = false;
     dom.resetBtn.disabled = false;
     dom.rerollSeedBtn.disabled = false;
 
     startSimulation();
     void initializeWorkerThreads();
   } catch (error) {
-    updateStatus(`Initialization failed: ${error}`, "error");
-    console.error("Initialization error:", error);
+    console.error("Failed to initialize simulation:", error);
+    updateStatus(`Error: ${error?.message ?? error}`, "error");
+    setPanelOpen(true, false);
   }
 }
 

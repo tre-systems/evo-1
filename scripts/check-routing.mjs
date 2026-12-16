@@ -26,6 +26,14 @@ const appJs = await check("/js/app.js", 200);
 assert.match(appJs.headers.get("content-type") ?? "", /javascript/);
 await appJs.body?.cancel();
 
+const favicon = await check("/favicon.svg", 200);
+assert.match(favicon.headers.get("content-type") ?? "", /svg/);
+await favicon.body?.cancel();
+
+const ogPreview = await check("/og-preview.png", 200);
+assert.match(ogPreview.headers.get("content-type") ?? "", /^image\/png\b/);
+await ogPreview.body?.cancel();
+
 const wasm = await check("/pkg/evo_1_bg.wasm", 200);
 assert.match(wasm.headers.get("content-type") ?? "", /^application\/wasm\b/);
 await wasm.body?.cancel();

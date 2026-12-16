@@ -1,4 +1,4 @@
-use super::decisions::{combat_strength, PREDATOR_TRAIT_THRESHOLD};
+use super::perception::{combat_strength, PREDATOR_TRAIT_THRESHOLD};
 use super::{
     Age, AgentState, AgentTag, DeathAnimation, DeathReason, EcsWorld, Energy, FrameEvent, Genes,
     Position, Resource, ResourceTag,

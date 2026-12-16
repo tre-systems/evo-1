@@ -25,6 +25,24 @@ pub struct Agent {
     pub spawn_position: Option<(f64, f64)>,
 }
 
+/// Live telemetry snapshot for a single inspected organism.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct InspectedAgent {
+    pub id: String,
+    pub x: f64,
+    pub y: f64,
+    pub speed_now: f64,
+    pub energy: f64,
+    pub max_energy: f64,
+    pub age: f64,
+    pub generation: u32,
+    pub kills: u32,
+    pub state: AgentState,
+    pub is_predator: bool,
+    pub visual_radius: f64,
+    pub genes: Genes,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub enum AgentState {
     Seeking,

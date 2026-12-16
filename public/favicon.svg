@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="45%" r="58%">
+      <stop offset="0%" stop-color="#0d1e3b" />
+      <stop offset="100%" stop-color="#04070e" />
+    </radialGradient>
+    <radialGradient id="cell" cx="62%" cy="50%" r="55%">
+      <stop offset="0%" stop-color="#e8fbff" />
+      <stop offset="35%" stop-color="#58d8e8" />
+      <stop offset="100%" stop-color="#196987" stop-opacity="0.25" />
+    </radialGradient>
+    <radialGradient id="spore" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#c9ffd7" />
+      <stop offset="55%" stop-color="#5ae084" />
+      <stop offset="100%" stop-color="#22865a" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#bg)" />
+  <circle cx="17" cy="45" r="7" fill="url(#spore)" />
+  <circle cx="48" cy="18" r="6" fill="url(#spore)" />
+  <g transform="translate(33 33) rotate(-28)">
+    <ellipse cx="-8" cy="0" rx="16" ry="4.5" fill="#58d8e8" opacity="0.24" />
+    <ellipse cx="0" cy="0" rx="16" ry="8.5" fill="url(#cell)" stroke="#9cf2ff" stroke-width="1.5" />
+    <circle cx="5.5" cy="0" r="3.4" fill="#fff6d6" />
+  </g>
+</svg>

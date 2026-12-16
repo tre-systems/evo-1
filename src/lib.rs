@@ -77,11 +77,19 @@ impl EvoOneSimulation {
 
     pub fn reset(&mut self) {
         self.simulation.reset();
+        if let Some(renderer) = &mut self.renderer {
+            renderer.set_selected_agent(None);
+            renderer.clear_trails();
+        }
         self.render_only();
     }
 
     pub fn reset_with_seed(&mut self, seed: Option<f64>) {
         self.simulation.reset_with_seed(parse_js_seed(seed));
+        if let Some(renderer) = &mut self.renderer {
+            renderer.set_selected_agent(None);
+            renderer.clear_trails();
+        }
         self.render_only();
     }
 
@@ -103,6 +111,10 @@ impl EvoOneSimulation {
                 seed: parse_js_seed(seed),
                 ..current
             });
+        if let Some(renderer) = &mut self.renderer {
+            renderer.set_selected_agent(None);
+            renderer.clear_trails();
+        }
         self.render_only();
     }
 
@@ -152,6 +164,41 @@ impl EvoOneSimulation {
         if let Some(renderer) = &mut self.renderer {
             renderer.set_color_mode(mode);
         }
+    }
+
+    pub fn set_trail_persistence(&mut self, persistence: f32) {
+        if let Some(renderer) = &mut self.renderer {
+            renderer.set_trail_persistence(persistence);
+        }
+    }
+
+    pub fn pick_agent_at(&mut self, wx: f64, wy: f64, max_radius: f64) -> Option<String> {
+        let picked = self.simulation.pick_agent_near(wx, wy, max_radius);
+        if let Some(renderer) = &mut self.renderer {
+            renderer.set_selected_agent(picked);
+        }
+        picked.map(|id| id.to_string())
+    }
+
+    pub fn select_agent(&mut self, id: Option<String>) {
+        let parsed = id.and_then(|raw| raw.parse::<u64>().ok());
+        if let Some(renderer) = &mut self.renderer {
+            renderer.set_selected_agent(parsed);
+        }
+    }
+
+    pub fn get_selected_agent(&self) -> JsValue {
+        let Some(id) = self
+            .renderer
+            .as_ref()
+            .and_then(renderer::WebRenderer::selected_agent)
+        else {
+            return JsValue::NULL;
+        };
+        let Some(agent) = self.simulation.inspect_agent(id) else {
+            return JsValue::NULL;
+        };
+        serde_wasm_bindgen::to_value(&agent).unwrap_or(JsValue::NULL)
     }
 
     pub fn canvas_to_world(

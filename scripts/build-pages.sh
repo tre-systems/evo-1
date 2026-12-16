@@ -27,6 +27,10 @@ cp "${ROOT_DIR}/sentry.js" "${DIST_DIR}/sentry.js"
 cp -R "${ROOT_DIR}/pkg/." "${DIST_DIR}/pkg/"
 cp "${ROOT_DIR}/public/404.html" "${DIST_DIR}/404.html"
 cp "${ROOT_DIR}/public/_headers" "${DIST_DIR}/_headers"
+cp "${ROOT_DIR}/public/favicon.svg" "${DIST_DIR}/favicon.svg"
+if [ -f "${ROOT_DIR}/public/og-preview.png" ]; then
+  cp "${ROOT_DIR}/public/og-preview.png" "${DIST_DIR}/og-preview.png"
+fi
 cp "${ROOT_DIR}/public/robots.txt" "${DIST_DIR}/robots.txt"
 cp "${ROOT_DIR}/public/sitemap.xml" "${DIST_DIR}/sitemap.xml"
 

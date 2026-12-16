@@ -1,4 +1,4 @@
-use crate::render_data::{ColorLens, RenderCamera, ViewportTransform};
+use crate::render_data::{ColorLens, RenderCamera, SelectionMarker, ViewportTransform};
 use crate::simulation::Simulation;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -22,6 +22,9 @@ pub struct WebRenderer {
     start_time: f64,
     camera: RenderCamera,
     color_lens: ColorLens,
+    trail_persistence: f32,
+    clear_trails_next: bool,
+    selected_agent: Option<u64>,
 }
 
 impl WebRenderer {
@@ -39,6 +42,9 @@ impl WebRenderer {
                     start_time: 0.0,
                     camera: RenderCamera::default(),
                     color_lens: ColorLens::Lineage,
+                    trail_persistence: 0.86,
+                    clear_trails_next: true,
+                    selected_agent: None,
                 })
             }
             Err(webgpu_reason) => {
@@ -86,6 +92,9 @@ impl WebRenderer {
                     start_time: 0.0,
                     camera: RenderCamera::default(),
                     color_lens: ColorLens::Lineage,
+                    trail_persistence: 0.86,
+                    clear_trails_next: true,
+                    selected_agent: None,
                 })
             }
             Err(webgl_reason) => {
@@ -106,6 +115,9 @@ impl WebRenderer {
                     start_time: 0.0,
                     camera: RenderCamera::default(),
                     color_lens: ColorLens::Lineage,
+                    trail_persistence: 0.86,
+                    clear_trails_next: true,
+                    selected_agent: None,
                 })
             }
         }
@@ -121,6 +133,31 @@ impl WebRenderer {
 
     pub fn set_color_mode(&mut self, mode: u32) {
         self.color_lens = ColorLens::from_u32(mode);
+        self.clear_trails_next = true;
+    }
+
+    pub fn set_trail_persistence(&mut self, persistence: f32) {
+        let next = if persistence.is_finite() {
+            persistence.clamp(0.0, 0.95)
+        } else {
+            0.0
+        };
+        if (next - self.trail_persistence).abs() > 0.01 && next <= 0.01 {
+            self.clear_trails_next = true;
+        }
+        self.trail_persistence = next;
+    }
+
+    pub fn clear_trails(&mut self) {
+        self.clear_trails_next = true;
+    }
+
+    pub fn set_selected_agent(&mut self, id: Option<u64>) {
+        self.selected_agent = id;
+    }
+
+    pub fn selected_agent(&self) -> Option<u64> {
+        self.selected_agent
     }
 
     pub fn render(&mut self, simulation: &Simulation) {
@@ -139,15 +176,51 @@ impl WebRenderer {
             self.camera,
         );
 
+        let selection = self.selected_agent.and_then(|id| {
+            let inspected = simulation.inspect_agent(id);
+            if inspected.is_none() {
+                self.selected_agent = None;
+            }
+            inspected.map(|agent| SelectionMarker {
+                x: agent.x as f32,
+                y: agent.y as f32,
+                radius: agent.visual_radius as f32,
+            })
+        });
+
+        let clear_trails = self.clear_trails_next;
+        self.clear_trails_next = false;
+
         match &mut self.backend {
             RendererBackend::WebGpu(backend) => {
-                backend.render(simulation, viewport, time, self.color_lens);
+                backend.render(
+                    simulation,
+                    viewport,
+                    time,
+                    self.color_lens,
+                    self.trail_persistence,
+                    clear_trails,
+                    selection,
+                );
             }
             RendererBackend::WebGl(backend) => {
-                backend.render(simulation, viewport, time, self.color_lens);
+                backend.render(
+                    simulation,
+                    viewport,
+                    time,
+                    self.color_lens,
+                    self.trail_persistence,
+                    selection,
+                );
             }
             RendererBackend::Canvas2d(backend) => {
-                backend.render(simulation, viewport, self.color_lens);
+                backend.render(
+                    simulation,
+                    viewport,
+                    self.color_lens,
+                    self.trail_persistence,
+                    selection,
+                );
             }
         }
     }

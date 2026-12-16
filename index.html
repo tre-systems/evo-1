@@ -12,88 +12,63 @@
     />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
-    <link rel="icon" href="data:," />
+    <meta name="theme-color" content="#04070e" />
+    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
     <meta
       name="description"
-      content="Explore evo-1, an interactive selection-field evolutionary ecology simulation running in Rust and WebAssembly."
+      content="Watch lineages forage, hunt, flee, and evolve across a live selection-field ecology in Rust, WebAssembly, and WebGPU."
     />
     <link rel="canonical" href="https://evo-1.tre.systems/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="evo-1 — Selection-Field Ecology Simulation" />
+    <meta
+      property="og:description"
+      content="Watch gene-carrying organisms forage, hunt, flee, and diverge across a live Rust + WebAssembly + WebGPU selection field."
+    />
+    <meta property="og:url" content="https://evo-1.tre.systems/" />
+    <meta property="og:image" content="https://evo-1.tre.systems/og-preview.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="evo-1 — Selection-Field Ecology Simulation" />
+    <meta
+      name="twitter:description"
+      content="Watch gene-carrying organisms forage, hunt, flee, and diverge across a live Rust + WebAssembly + WebGPU selection field."
+    />
+    <meta name="twitter:image" content="https://evo-1.tre.systems/og-preview.png" />
     <title>evo-1 — Selection-Field Ecology Simulation</title>
     <link rel="stylesheet" href="styles/app.css?v=dev" />
   </head>
-  <body data-panel="open" data-running="false" data-tool="feed">
-    <a class="skip-link visually-hidden" href="#controls-heading">
+  <body data-panel="closed" data-running="false" data-tool="feed">
+    <a class="skip-link visually-hidden" href="#showPanelBtn">
       Skip to simulation controls
     </a>
 
     <div class="app-shell">
       <main class="stage" id="stage">
         <h1 class="visually-hidden">
-          evo-1 — Selection-Field Evolutionary Ecology Simulation
+          evo-1 — Selection-Field Ecology Simulation
         </h1>
         <canvas
           id="canvas"
           width="1000"
           height="800"
+          title="Click to drop food · Shift+Click spawn · Alt+Click inspect · Drag to pan · Scroll to zoom · Space pause · H controls"
           aria-label="Interactive selection-field ecology simulation canvas"
         ></canvas>
       </main>
 
-      <div class="canvas-hud" aria-label="Live viewport bar">
-        <div class="hud-pill">
-          <span class="pulse-dot" aria-hidden="true"></span>
-          <strong id="hudAgents">0 agents</strong>
-          <span aria-hidden="true">·</span>
-          <span id="hudGen">Gen 0</span>
-          <span aria-hidden="true">·</span>
-          <span id="hudMode">-</span>
-        </div>
-        <div class="hud-actions">
-          <button
-            id="hudPlayPauseBtn"
-            class="icon-btn"
-            type="button"
-            disabled
-            aria-label="Pause simulation"
-          >
-            Pause
-          </button>
-          <button
-            id="zoomOutBtn"
-            class="icon-btn"
-            type="button"
-            aria-label="Zoom out"
-          >
-            −
-          </button>
-          <button
-            id="zoomInBtn"
-            class="icon-btn"
-            type="button"
-            aria-label="Zoom in"
-          >
-            +
-          </button>
-          <button
-            id="fitViewBtn"
-            class="icon-btn"
-            type="button"
-            aria-label="Fit world to view"
-          >
-            Fit
-          </button>
-        </div>
-      </div>
-
-      <div id="panelRevealBar" class="panel-reveal-bar" hidden>
+      <!-- Single discreet floating handle when drawer is closed so the simulation stays unobstructed -->
+      <div id="panelRevealBar" class="panel-reveal-bar">
         <button
           id="showPanelBtn"
           class="panel-reveal"
           type="button"
           aria-controls="controlPanel"
           aria-expanded="false"
+          aria-label="Open simulation controls"
+          title="Controls (H)"
         >
-          Controls
+          <span class="reveal-glyph" aria-hidden="true">⚙</span>
+          <span>evo-1</span>
         </button>
       </div>
 
@@ -101,6 +76,7 @@
         id="controlPanel"
         class="control-panel"
         aria-labelledby="controls-heading"
+        inert
       >
         <div class="brand-row">
           <div>
@@ -117,7 +93,7 @@
             class="hide-button"
             type="button"
             aria-controls="controlPanel"
-            aria-expanded="true"
+            aria-expanded="false"
             aria-label="Hide control panel"
           >
             Hide
@@ -141,6 +117,77 @@
         </div>
 
         <div class="metrics">
+          <section class="metric-section">
+            <h3 class="section-label">Ecology Trend</h3>
+            <div class="sparkline-card">
+              <canvas
+                id="sparklineCanvas"
+                class="sparkline-canvas"
+                width="316"
+                height="74"
+                aria-label="Population, resource, and average speed trend chart"
+              ></canvas>
+              <div class="sparkline-legend" aria-hidden="true">
+                <span class="spark-item spark-pop">Agents</span>
+                <span class="spark-item spark-food">Food</span>
+                <span class="spark-item spark-speed">Avg Speed</span>
+              </div>
+            </div>
+          </section>
+
+          <section class="metric-section" id="inspectorSection">
+            <div class="section-header-row">
+              <h3 class="section-label">Organism Inspector</h3>
+              <button
+                id="clearInspectBtn"
+                class="inline-chip-btn"
+                type="button"
+                hidden
+              >
+                Clear
+              </button>
+            </div>
+            <div id="inspectorEmpty" class="inspector-empty">
+              Select <strong>Inspect</strong> below or <strong>Alt+Click</strong> any organism on the field to follow its genes and behavior.
+            </div>
+            <div id="inspectorCard" class="inspector-card" hidden>
+              <div class="inspector-head">
+                <span id="inspectSwatch" class="inspect-swatch" aria-hidden="true"></span>
+                <div class="inspector-title-group">
+                  <strong id="inspectRole">Prey</strong>
+                  <span id="inspectMeta" class="inspector-meta">Gen 0 · Seeking</span>
+                </div>
+                <span id="inspectKills" class="inspector-badge">0 kills</span>
+              </div>
+              <div class="inspector-bars">
+                <div class="inspect-metric">
+                  <span>Energy</span>
+                  <strong id="inspectEnergy">-</strong>
+                </div>
+                <div class="inspect-metric">
+                  <span>Age</span>
+                  <strong id="inspectAge">-</strong>
+                </div>
+                <div class="inspect-metric">
+                  <span>Speed</span>
+                  <strong id="inspectSpeed">-</strong>
+                </div>
+                <div class="inspect-metric">
+                  <span>Size</span>
+                  <strong id="inspectSize">-</strong>
+                </div>
+                <div class="inspect-metric">
+                  <span>Aggression</span>
+                  <strong id="inspectAggression">-</strong>
+                </div>
+                <div class="inspect-metric">
+                  <span>Sense</span>
+                  <strong id="inspectSense">-</strong>
+                </div>
+              </div>
+            </div>
+          </section>
+
           <section class="metric-section">
             <h3 class="section-label">Scenario &amp; View</h3>
             <div class="field-group">
@@ -167,13 +214,21 @@
 
               <div class="seed-row">
                 <span class="seed-meta">
-                  Active Seed
+                  Seed
                   <strong id="seedDisplay" class="seed-value">#42</strong>
                 </span>
                 <span class="seed-meta">
                   Step
                   <strong id="simStep" class="seed-value">0</strong>
                 </span>
+                <button
+                  id="copyLinkBtn"
+                  class="inline-chip-btn"
+                  type="button"
+                  aria-label="Copy shareable link for this seed and scenario"
+                >
+                  Copy Link
+                </button>
               </div>
 
               <div>
@@ -188,26 +243,51 @@
                 </select>
               </div>
 
+              <div class="control-row">
+                <div class="control-heading">
+                  <label class="control-name" for="trailPersistence">Motion Trails</label>
+                  <output class="control-output" id="trailPersistenceValue" for="trailPersistence">86%</output>
+                </div>
+                <input
+                  id="trailPersistence"
+                  type="range"
+                  min="0"
+                  max="95"
+                  step="1"
+                  value="86"
+                />
+              </div>
+
+              <div class="camera-row" role="group" aria-label="Camera zoom and fit">
+                <button id="zoomOutBtn" type="button" aria-label="Zoom out">Zoom −</button>
+                <button id="zoomInBtn" type="button" aria-label="Zoom in">Zoom +</button>
+                <button id="fitViewBtn" type="button" aria-label="Fit world to view">Fit View</button>
+              </div>
+
               <fieldset class="tool-fieldset">
                 <legend class="control-name">Canvas Pointer Tool</legend>
                 <div class="tool-segmented">
                   <label class="tool-option">
                     <input type="radio" name="canvasTool" value="feed" checked />
-                    <span>Drop Food</span>
+                    <span>Food</span>
                   </label>
                   <label class="tool-option">
                     <input type="radio" name="canvasTool" value="spawn" />
-                    <span>Spawn Cell</span>
+                    <span>Spawn</span>
+                  </label>
+                  <label class="tool-option">
+                    <input type="radio" name="canvasTool" value="inspect" />
+                    <span>Inspect</span>
                   </label>
                   <label class="tool-option">
                     <input type="radio" name="canvasTool" value="pan" />
-                    <span>Pan View</span>
+                    <span>Pan</span>
                   </label>
                 </div>
               </fieldset>
 
               <p class="hint-copy">
-                Click canvas to act (Shift+Click spawns cell), drag to pan, scroll to zoom. Keys: Space pause, S step, F fit, H panel.
+                Click drops food · Shift+Click spawns cell · Alt+Click inspects · Drag pans · Scroll zooms · Keys: Space pause, S step, F fit, H controls.
               </p>
 
               <details class="legend-card">
@@ -215,7 +295,7 @@
                 <ul class="legend-list">
                   <li class="legend-item">
                     <span class="legend-swatch swatch-food" aria-hidden="true"></span>
-                    <span>Green blooms are regenerating nutrient patches consumed on contact.</span>
+                    <span>Green spores are regenerating nutrient patches consumed on contact.</span>
                   </li>
                   <li class="legend-item">
                     <span class="legend-swatch swatch-prey" aria-hidden="true"></span>
@@ -223,11 +303,11 @@
                   </li>
                   <li class="legend-item">
                     <span class="legend-swatch swatch-predator" aria-hidden="true"></span>
-                    <span>Elongated cells with higher predator drive hunt weaker neighbors.</span>
+                    <span>Sleek elongated darts with high predator drive hunt weaker neighbors.</span>
                   </li>
                   <li class="legend-item">
                     <span class="legend-swatch swatch-mate" aria-hidden="true"></span>
-                    <span>Well-fed mature agents seek nearby mates and pass mutated genes.</span>
+                    <span>Well-fed mature agents seek mates and pass mutated genes, emitting a birth ripple.</span>
                   </li>
                 </ul>
               </details>
