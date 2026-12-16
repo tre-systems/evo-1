@@ -1,16 +1,18 @@
 # evo-1
 
-`evo-1` is a Rust selection-field evolutionary ecology simulation with two supported runtimes: a native headless runner for reproducible experiments and a WebAssembly browser app for interactive visualization.
+[![evo-1 live WebGPU selection-field ecology](public/og-preview.png)](https://evo-1.tre.systems/)
 
-It is the first project in the TRE evo series: a bounded selection-field ecology sandbox where organisms forage, flee, hunt, fight, reproduce, and diverge under visible selection pressure.
+`evo-1` is a Rust selection-field evolutionary ecology simulation with two supported runtimes: a native headless runner for reproducible experiments and a WebAssembly browser app ([evo-1.tre.systems](https://evo-1.tre.systems/)) for interactive visualization.
+
+It is the first project in the TRE evo series: a bounded selection-field ecology sandbox where organisms forage, school, flee, hunt, fight, reproduce, decompose, and diverge under visible selection pressure.
 
 ## What It Contains
 
-- Modular ECS simulation state using `hecs` (`src/ecs/`), split across components, spatial hash grid, motion settings, tactical decisions, consumption/combat/death interactions, and reproduction.
+- Modular ECS simulation state using `hecs` (`src/ecs/`), split across components, spatial hash grid, motion settings, perception/schooling, movement/edge repulsion, consumption/combat/decomposition interactions, and reproduction.
 - Deterministic seeded simulation core (`SimulationConfig::seed` / `HeadlessConfig::seed` / browser scenario seeds) with bit-identical sequential and parallel resource updates.
-- Genetic traits, crossover blending, bounded Gaussian mutation, and heritable predator/prey dynamics (`src/genes.rs`).
+- Genetic traits, crossover blending, bounded Gaussian mutation, `pack_mentality` kin schooling, and heritable predator/prey dynamics (`src/genes.rs`).
 - Native headless experiment runner with Rayon-enabled resource updates (`src/headless.rs`, `src/bin/headless.rs`).
-- Browser app (`index.html`, `styles/app.css`, `js/app.js`) with scenario presets, active seed readout, pause/step/tempo controls, trait color lenses, interactive food/cell canvas tools, pan/zoom, responsive mobile sheet, optional `wasm-bindgen-rayon` worker pool, and graceful WebGPU -> WebGL -> Canvas2D rendering fallbacks (`src/renderer/`).
+- Art-first browser app (`index.html`, `styles/app.css`, `js/app.js`, `js/audio.js`) with an unobstructed full-bleed canvas, collapsible controls drawer (ecology trend sparklines, organism inspector, scenario presets, shareable `?seed=` URLs, trait color lenses, motion trails, optional ambient Web Audio, and Fill Screen / Fit World framing), optional `wasm-bindgen-rayon` worker pool, and graceful WebGPU -> WebGL -> Canvas2D rendering fallbacks (`src/renderer/`).
 - Graphviz architecture diagrams committed as `.dot` sources and rendered PNGs under `docs/diagrams/`.
 
 ## Quick Start
