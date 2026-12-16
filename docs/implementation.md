@@ -6,9 +6,9 @@ This document is the source of truth for evo-1's architectural shape and recurri
 
 evo-1 has one simulation core with two runtime adapters:
 
-- Browser runtime: `index.html` loads the generated WASM package and calls `createEvoOneSimulation`, `EvoOneSimulation`, and `ParallelProcessor` from [src/lib.rs](../src/lib.rs).
+- Browser runtime: `index.html`, `styles/app.css`, and `js/app.js` load the generated WASM package and call `createEvoOneSimulation`, `EvoOneSimulation`, and `ParallelProcessor` from [src/lib.rs](../src/lib.rs).
 - Native runtime: [src/bin/headless.rs](../src/bin/headless.rs) parses CLI arguments and runs `HeadlessSimulation` from [src/headless.rs](../src/headless.rs).
-- Shared core: [src/simulation.rs](../src/simulation.rs) owns the public simulation facade and delegates world mutation to [src/ecs.rs](../src/ecs.rs).
+- Shared core: [src/simulation/mod.rs](../src/simulation/mod.rs) owns the public simulation facade and delegates world mutation to [src/ecs/mod.rs](../src/ecs/mod.rs).
 
 The diagrams show the same model visually:
 
@@ -21,14 +21,23 @@ The diagrams show the same model visually:
 | Module | Responsibility |
 | --- | --- |
 | [src/lib.rs](../src/lib.rs) | Crate exports plus WASM-only `createEvoOneSimulation`, `EvoOneSimulation`, `ParallelProcessor`, and panic hook bindings. |
-| [src/simulation.rs](../src/simulation.rs) | Stable facade for construction, updates, commands, stats, runtime capabilities, and snapshot DTO conversion. |
-| [src/ecs.rs](../src/ecs.rs) | ECS world ownership, entity spawning, ordered systems, frame-event ledger, lifecycle rules, and query helpers. |
-| [src/ecs/components.rs](../src/ecs/components.rs) | Data-only components and marker tags such as `AgentTag` and `ResourceTag`. |
-| [src/ecs/spatial.rs](../src/ecs/spatial.rs) | Spatial grid used for nearby-entity lookups. |
-| [src/genes.rs](../src/genes.rs) | Compatibility import path for the canonical ECS `Genes` component plus gene construction and inheritance helpers. |
+| [src/simulation/mod.rs](../src/simulation/mod.rs) | Stable facade for construction, updates, seed management, commands, runtime capabilities, and snapshot DTO conversion. |
+| [src/simulation/stats.rs](../src/simulation/stats.rs) | `SimulationStats` aggregation over committed ECS and resource state. |
+| [src/ecs/mod.rs](../src/ecs/mod.rs) | ECS world ownership, seeded RNG, spawning, spatial grid updates, and lifecycle coordination. |
+| [src/ecs/components.rs](../src/ecs/components.rs) | Data-only components, marker tags (`AgentTag`, `ResourceTag`), `Resource` lifecycle, and `FrameEvent`. |
+| [src/ecs/spatial.rs](../src/ecs/spatial.rs) | `SpatialGrid` used for nearby-entity lookups. |
+| [src/ecs/motion.rs](../src/ecs/motion.rs) | `MotionSettings` normalization and steering response curve. |
+| [src/ecs/decisions.rs](../src/ecs/decisions.rs) | Agent perception, threat/prey/mate/food scoring, personal-space avoidance, steering, and energy cost. |
+| [src/ecs/interactions.rs](../src/ecs/interactions.rs) | Resource consumption, predation resolution, death cleanup, and depleted-resource removal. |
+| [src/ecs/reproduction.rs](../src/ecs/reproduction.rs) | Mate eligibility, spatial pairing, offspring inheritance, and parent cooldown updates. |
+| [src/genes.rs](../src/genes.rs) | Re-export of canonical `Genes` plus seeded gene generation and bounded inheritance/mutation. |
 | [src/agent.rs](../src/agent.rs) | Read-only agent snapshot DTO exposed to renderers and external callers. |
 | [src/resource.rs](../src/resource.rs) | Read-only resource snapshot DTO exposed to renderers and external callers. |
-| [src/renderer.rs](../src/renderer.rs) | WASM-only renderer with WebGPU first, then WebGL and Canvas2D fallbacks. |
+| [src/render_data.rs](../src/render_data.rs) | Cross-platform `ViewportTransform`, `RenderCamera`, `ColorLens`, HSL conversion, and GPU instance packing. |
+| [src/renderer/mod.rs](../src/renderer/mod.rs) | WASM-only `WebRenderer` facade selecting WebGPU first, then WebGL and Canvas2D fallbacks with diagnostic detail. |
+| [src/renderer/webgpu.rs](../src/renderer/webgpu.rs) | WebGPU instanced backend (`webgpu_bridge.js` + `organisms.wgsl`). |
+| [src/renderer/webgl.rs](../src/renderer/webgl.rs) | Cached-location WebGL shader fallback backend. |
+| [src/renderer/canvas2d.rs](../src/renderer/canvas2d.rs) | Canvas2D compatibility fallback backend. |
 | [src/headless.rs](../src/headless.rs) | Native experiment runner and diagnostics aggregation. |
 
 ## Pattern Catalog
@@ -135,7 +144,7 @@ Decision priority is:
 4. Feed from nearby resources or hunt toward the best available resource.
 5. Seek by wandering when no stronger signal is available.
 
-The public state names are current behavior states, not historical transitions: `Seeking`, `Hunting`, `Feeding`, `Fleeing`, `Fighting`, and `Reproducing`. Predator/prey telemetry uses `PREDATOR_TRAIT_THRESHOLD` from [src/ecs.rs](../src/ecs.rs) so the UI, headless output, and tests share one classification rule.
+The public state names are current behavior states, not historical transitions: `Seeking`, `Hunting`, `Feeding`, `Fleeing`, `Fighting`, and `Reproducing`. Predator/prey telemetry uses `PREDATOR_TRAIT_THRESHOLD` from [src/ecs/decisions.rs](../src/ecs/decisions.rs) (re-exported from `ecs`) so the UI, headless output, and tests share one classification rule.
 
 ### Frame Event Ledger
 
@@ -180,11 +189,11 @@ node scripts/check-diagrams.mjs
 
 The browser package is built by [scripts/build-wasm.sh](../scripts/build-wasm.sh). The Cloudflare Pages bundle is built by [scripts/build-pages.sh](../scripts/build-pages.sh) into `dist/`. These scripts use:
 
-- `nightly-2024-08-02`,
+- `nightly-2026-05-01`,
 - `rust-src`,
 - `wasm32-unknown-unknown`,
-- `wasm-pack --target web`,
-- atomics and bulk-memory target features,
+- `wasm-pack --target web` (`0.15.0`),
+- atomics, bulk-memory, shared/imported memory, and explicit TLS-init symbol exports,
 - the `wasm-bindgen-rayon` feature with `no-bundler`.
 
 The local development server is [server.py](../server.py). It binds to `127.0.0.1`, serves static files, and sends COOP/COEP headers required for browser thread support.

@@ -18,8 +18,8 @@ The build script:
 
 1. Runs the threaded WASM package build.
 2. Creates a fresh `dist/` directory.
-3. Writes `dist/index.html` with the generated JS import stamped by the current commit hash.
-4. Copies `LICENSE`, the generated `pkg/` files, and `public/_headers`.
+3. Copies `styles/app.css` and `js/app.js` and stamps `?v=` asset query versions into `dist/index.html` and `dist/js/app.js`.
+4. Copies `LICENSE`, `sentry.js`, generated `sentry-config.js`, `pkg/` files, and `public/*` (`404.html`, `_headers`, `robots.txt`, `sitemap.xml`).
 
 ## Direct Upload
 

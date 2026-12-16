@@ -12,9 +12,19 @@ async function check(path, expected) {
 }
 
 const home = await check("/", 200);
-assert.match(await home.text(), /<canvas\b/);
+const html = await home.text();
+assert.match(html, /<canvas\b/);
+assert.match(html, /id="seedDisplay"/);
 assert.equal(home.headers.get("cross-origin-opener-policy"), "same-origin");
 assert.equal(home.headers.get("cross-origin-embedder-policy"), "require-corp");
+
+const css = await check("/styles/app.css", 200);
+assert.match(css.headers.get("content-type") ?? "", /^text\/css\b/);
+await css.body?.cancel();
+
+const appJs = await check("/js/app.js", 200);
+assert.match(appJs.headers.get("content-type") ?? "", /javascript/);
+await appJs.body?.cancel();
 
 const wasm = await check("/pkg/evo_1_bg.wasm", 200);
 assert.match(wasm.headers.get("content-type") ?? "", /^application\/wasm\b/);
@@ -27,4 +37,4 @@ for (const path of ["/routing-check/missing-page", "/pkg/missing.wasm", "/assets
   assert.match(body, /href="\/"/);
   assert.doesNotMatch(body, /<canvas\b/i);
 }
-console.log("Homepage, isolation headers, WASM and 404 routes passed.");
+console.log("Homepage, assets, isolation headers, WASM and 404 routes passed.");

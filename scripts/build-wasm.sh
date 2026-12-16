@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-THREADS_TOOLCHAIN="nightly-2024-08-02"
+THREADS_TOOLCHAIN="nightly-2026-05-01"
 
 if ! rustup toolchain list | grep -q "^${THREADS_TOOLCHAIN}"; then
   echo "Missing ${THREADS_TOOLCHAIN}. Install it with:"
@@ -22,12 +22,12 @@ if ! rustup target list --toolchain "${THREADS_TOOLCHAIN}" --installed | grep -q
 fi
 
 if ! command -v wasm-pack >/dev/null 2>&1; then
-  echo "Missing wasm-pack. Install it with: cargo install wasm-pack --locked --version 0.13.1"
+  echo "Missing wasm-pack. Install it with: cargo install wasm-pack --locked --version 0.15.0"
   exit 1
 fi
 
 rm -rf pkg
 
-RUSTFLAGS="-C target-feature=+atomics,+bulk-memory" \
+RUSTFLAGS='--cfg getrandom_backend="wasm_js" -C target-feature=+atomics,+bulk-memory -C link-arg=--shared-memory -C link-arg=--max-memory=1073741824 -C link-arg=--import-memory -C link-arg=--export=__heap_base -C link-arg=--export=__wasm_init_tls -C link-arg=--export=__tls_size -C link-arg=--export=__tls_align -C link-arg=--export=__tls_base' \
   RUSTUP_TOOLCHAIN="${THREADS_TOOLCHAIN}" \
   wasm-pack build --target web --out-dir pkg . --features wasm-bindgen-rayon

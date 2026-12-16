@@ -45,7 +45,7 @@ digraph EvoOneSystemOverview {
     arrowsize=0.78
   ];
 
-  browser [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>Browser</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">index.html + wasm package</FONT></TD></TR></TABLE>>];
+  browser [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>Browser</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">index.html, styles/, js/ + wasm pkg</FONT></TD></TR></TABLE>>];
   cli [label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR><TD><B>Native CLI</B></TD></TR><TR><TD CELLPADDING="4"><FONT POINT-SIZE="15">scripts and src/bin/headless.rs</FONT></TD></TR></TABLE>>];
 
   subgraph cluster_adapters {

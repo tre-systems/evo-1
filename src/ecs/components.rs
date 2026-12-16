@@ -110,6 +110,9 @@ impl Resource {
     }
 
     pub fn update_with_growth_scale(&mut self, delta_time: f64, growth_scale: f64) {
+        if !delta_time.is_finite() || delta_time <= 0.0 {
+            return;
+        }
         let growth_scale = if growth_scale.is_finite() {
             growth_scale.clamp(0.25, 2.5)
         } else {
@@ -129,11 +132,16 @@ impl Resource {
 
         if !self.is_depleting {
             let regeneration = self.regeneration_rate * self.max_energy * delta_time * growth_scale;
-            self.energy = (self.energy + regeneration).min(self.max_energy);
+            self.energy = (self.energy + regeneration).clamp(0.0, self.max_energy);
             self.target_energy = self.max_energy;
         }
 
-        let target_size = 3.0 + (self.energy / self.max_energy) * 5.0;
+        let ratio = if self.max_energy > 0.0 {
+            (self.energy / self.max_energy).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let target_size = 3.0 + ratio * 5.0;
         let size_diff = target_size - self.size;
         if size_diff.abs() > 0.1 {
             self.size += size_diff * delta_time * 2.0;
@@ -145,6 +153,9 @@ impl Resource {
     }
 
     pub fn consume(&mut self, amount: f64) -> f64 {
+        if !amount.is_finite() || amount <= 0.0 || self.energy <= 0.0 {
+            return 0.0;
+        }
         let consumed = amount.min(self.energy);
         self.energy -= consumed;
 

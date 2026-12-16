@@ -309,3 +309,40 @@ impl HeadlessSimulation {
         println!("Total deaths: {}", self.diagnostics.total_deaths);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn headless_seeded_run_reports_consistent_diagnostics() {
+        let config = HeadlessConfig {
+            duration_minutes: 0.005,
+            speed_multiplier: 10.0,
+            initial_agents: 30,
+            initial_resources: 50,
+            max_agents: 100,
+            max_resources: 100,
+            seed: Some(77),
+        };
+
+        let mut runner = HeadlessSimulation::new(config.clone());
+        let first = runner.run();
+
+        let mut runner_repeat = HeadlessSimulation::new(config);
+        let second = runner_repeat.run();
+
+        assert_eq!(first.total_steps, 180);
+        assert_eq!(first.total_steps, second.total_steps);
+        assert_eq!(
+            first.final_stats.agent_count,
+            second.final_stats.agent_count
+        );
+        assert_eq!(
+            first.final_stats.total_energy.to_bits(),
+            second.final_stats.total_energy.to_bits()
+        );
+        assert!((0.0..=1.0).contains(&first.stability_score));
+        assert!((0.0..=1.0).contains(&first.simulation_quality_score));
+    }
+}

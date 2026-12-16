@@ -1,0 +1,669 @@
+use hecs::{Entity, World};
+use rand::{rngs::StdRng, Rng, SeedableRng};
+use std::collections::HashSet;
+
+pub mod components;
+mod decisions;
+mod interactions;
+pub mod motion;
+mod reproduction;
+pub mod spatial;
+
+pub use components::*;
+pub use decisions::PREDATOR_TRAIT_THRESHOLD;
+pub use motion::MotionSettings;
+pub use spatial::SpatialGrid;
+
+/// Owns the `hecs::World`, spatial index, lifecycle counters, and seeded RNG.
+pub struct EcsWorld {
+    pub world: World,
+    pub canvas_width: f64,
+    pub canvas_height: f64,
+    pub max_agents: usize,
+    pub max_resources: usize,
+    pub target_agents: usize,
+    pub spatial_grid: SpatialGrid,
+    pub consumption_events_this_frame: usize,
+    pub total_consumption_events: usize,
+    pub birth_events_this_frame: usize,
+    pub death_events_this_frame: usize,
+    pub kill_events_this_frame: usize,
+    pub total_birth_events: usize,
+    pub total_death_events: usize,
+    pub total_kill_events: usize,
+    pub frame_events: Vec<FrameEvent>,
+    pub(crate) rng: StdRng,
+    seed: Option<u64>,
+    effective_seed: u64,
+}
+
+impl EcsWorld {
+    pub fn new(canvas_width: f64, canvas_height: f64) -> Self {
+        Self::new_with_population(canvas_width, canvas_height, 10000, 1500, 100, 500)
+    }
+
+    pub fn new_with_population(
+        canvas_width: f64,
+        canvas_height: f64,
+        max_agents: usize,
+        max_resources: usize,
+        initial_agents: usize,
+        initial_resources: usize,
+    ) -> Self {
+        Self::new_with_population_and_seed(
+            canvas_width,
+            canvas_height,
+            max_agents,
+            max_resources,
+            initial_agents,
+            initial_resources,
+            None,
+        )
+    }
+
+    pub fn new_with_population_and_seed(
+        canvas_width: f64,
+        canvas_height: f64,
+        max_agents: usize,
+        max_resources: usize,
+        initial_agents: usize,
+        initial_resources: usize,
+        seed: Option<u64>,
+    ) -> Self {
+        let world = World::new();
+        let spatial_grid = SpatialGrid::new(canvas_width, canvas_height, 50.0);
+        let (rng, effective_seed) = Self::rng_from_seed(seed);
+
+        let mut ecs_world = Self {
+            world,
+            canvas_width,
+            canvas_height,
+            max_agents,
+            max_resources,
+            target_agents: initial_agents.min(max_agents),
+            spatial_grid,
+            consumption_events_this_frame: 0,
+            total_consumption_events: 0,
+            birth_events_this_frame: 0,
+            death_events_this_frame: 0,
+            kill_events_this_frame: 0,
+            total_birth_events: 0,
+            total_death_events: 0,
+            total_kill_events: 0,
+            frame_events: Vec::new(),
+            rng,
+            seed,
+            effective_seed,
+        };
+
+        ecs_world.spawn_initial_population(
+            initial_agents.min(max_agents),
+            initial_resources.min(max_resources),
+        );
+
+        ecs_world
+    }
+
+    /// Returns the concrete `u64` seed driving this world's RNG (explicit or entropy-picked).
+    pub fn active_seed(&self) -> u64 {
+        self.effective_seed
+    }
+
+    /// Returns the explicit seed configured for reproducible resets, if any.
+    pub fn configured_seed(&self) -> Option<u64> {
+        self.seed
+    }
+
+    fn rng_from_seed(seed: Option<u64>) -> (StdRng, u64) {
+        let effective_seed = seed.unwrap_or_else(|| rand::random_range(100_000..1_000_000_000));
+        (StdRng::seed_from_u64(effective_seed), effective_seed)
+    }
+
+    pub fn update(&mut self) {
+        let delta_time = 10.0 / 60.0;
+        self.begin_frame();
+
+        self.update_spatial_grid();
+        self.update_resources(delta_time);
+        self.handle_consumption();
+        self.update_spatial_grid();
+        self.update_agents(delta_time);
+        self.handle_death();
+        self.handle_reproduction();
+        self.handle_resource_depletion();
+    }
+
+    pub fn begin_frame(&mut self) {
+        self.consumption_events_this_frame = 0;
+        self.birth_events_this_frame = 0;
+        self.death_events_this_frame = 0;
+        self.kill_events_this_frame = 0;
+        self.frame_events.clear();
+    }
+
+    pub fn resources_consumed_this_frame(&self) -> usize {
+        self.frame_events
+            .iter()
+            .filter_map(|event| match event {
+                FrameEvent::ResourceConsumed { resource, .. } => Some(*resource),
+                _ => None,
+            })
+            .collect::<HashSet<_>>()
+            .len()
+    }
+
+    pub fn handle_resource_depletion(&mut self) {
+        interactions::handle_resource_depletion(self);
+    }
+
+    pub fn handle_consumption(&mut self) {
+        interactions::handle_consumption(self);
+    }
+
+    pub fn update_spatial_grid(&mut self) {
+        self.spatial_grid.clear();
+
+        for (entity, pos) in self
+            .world
+            .query::<(Entity, &Position)>()
+            .with::<&AgentTag>()
+            .iter()
+        {
+            self.spatial_grid.add_entity(entity, pos.x, pos.y);
+        }
+
+        for (entity, pos) in self
+            .world
+            .query::<(Entity, &Position)>()
+            .with::<&ResourceTag>()
+            .iter()
+        {
+            self.spatial_grid.add_entity(entity, pos.x, pos.y);
+        }
+    }
+
+    fn update_resources(&mut self, delta_time: f64) {
+        for resource in self.world.query_mut::<&mut Resource>() {
+            resource.update(delta_time);
+        }
+    }
+
+    fn update_agents(&mut self, delta_time: f64) {
+        let canvas_width = self.canvas_width;
+        let canvas_height = self.canvas_height;
+
+        let mut agent_entities: Vec<_> = self
+            .world
+            .query::<Entity>()
+            .with::<(
+                &Position,
+                &Velocity,
+                &Energy,
+                &Age,
+                &AgentState,
+                &Genes,
+                &AgentTag,
+            )>()
+            .iter()
+            .collect();
+        agent_entities.sort_by_key(|entity| entity.to_bits().get());
+
+        for entity in agent_entities {
+            self.update_single_agent_optimized(entity, delta_time, canvas_width, canvas_height);
+        }
+    }
+
+    pub fn update_single_agent_optimized(
+        &mut self,
+        entity: Entity,
+        delta_time: f64,
+        canvas_width: f64,
+        canvas_height: f64,
+    ) {
+        self.update_single_agent_optimized_with_motion(
+            entity,
+            delta_time,
+            canvas_width,
+            canvas_height,
+            MotionSettings::default(),
+        );
+    }
+
+    pub fn update_single_agent_optimized_with_motion(
+        &mut self,
+        entity: Entity,
+        delta_time: f64,
+        canvas_width: f64,
+        canvas_height: f64,
+        motion_settings: MotionSettings,
+    ) {
+        decisions::update_single_agent(
+            self,
+            entity,
+            delta_time,
+            canvas_width,
+            canvas_height,
+            motion_settings,
+        );
+    }
+
+    pub fn handle_death(&mut self) {
+        interactions::handle_death(self);
+    }
+
+    pub fn handle_reproduction(&mut self) {
+        self.handle_reproduction_with_scale(1.0);
+    }
+
+    pub fn handle_reproduction_with_scale(&mut self, reproduction_scale: f64) {
+        reproduction::handle_reproduction_with_scale(self, reproduction_scale);
+    }
+
+    pub fn is_reproduction_candidate_from_values(
+        energy_current: f64,
+        energy_max: f64,
+        age: f64,
+        last_reproduction: f64,
+        reproduction_threshold: f64,
+    ) -> bool {
+        reproduction::is_reproduction_candidate_from_values(
+            energy_current,
+            energy_max,
+            age,
+            last_reproduction,
+            reproduction_threshold,
+        )
+    }
+
+    pub(crate) fn reproduction_soft_cap(&self) -> usize {
+        if self.target_agents == 0 {
+            return self.max_agents;
+        }
+
+        (self.target_agents + (self.target_agents * 3 / 4)).min(self.max_agents)
+    }
+
+    pub(crate) fn spawn_agent(&mut self, x: f64, y: f64, genes: Genes, generation: u32) -> Entity {
+        let (clamped_x, clamped_y) = self.clamp_position(x, y);
+        let angle = self.rng.random_range(0.0..2.0 * std::f64::consts::PI);
+        let size_value = genes.size * 3.0;
+
+        self.world.spawn((
+            Position {
+                x: clamped_x,
+                y: clamped_y,
+            },
+            Velocity {
+                dx: angle.cos() * genes.speed,
+                dy: angle.sin() * genes.speed,
+            },
+            Energy {
+                current: 70.0,
+                max: 120.0,
+            },
+            Age { value: 0.0 },
+            genes,
+            AgentState {
+                state: AgentStateEnum::Seeking,
+                target_x: None,
+                target_y: None,
+                last_reproduction: 0.0,
+                kills: 0,
+                generation,
+            },
+            DeathAnimation {
+                fade: 0.0,
+                reason: DeathReason::NaturalCauses,
+                is_dying: false,
+            },
+            SpawnAnimation {
+                fade: 0.0,
+                spawn_position: Some((clamped_x, clamped_y)),
+            },
+            Size { value: size_value },
+            AgentTag,
+        ))
+    }
+
+    pub fn spawn_resource(&mut self) {
+        let x = self.rng.random_range(0.0..self.canvas_width);
+        let y = self.rng.random_range(0.0..self.canvas_height);
+
+        let initial_energy = self.rng.random_range(40.0..90.0);
+        let max_energy = self.rng.random_range(70.0..120.0);
+
+        self.world.spawn((
+            Position { x, y },
+            Resource {
+                energy: initial_energy,
+                max_energy,
+                size: 3.0,
+                growth_rate: self.rng.random_range(0.1..0.5),
+                regeneration_rate: self.rng.random_range(0.08..0.18),
+                age: 0.0,
+                target_energy: max_energy,
+                is_spawning: false,
+                spawn_fade: 1.0,
+                is_depleting: false,
+                deplete_fade: 0.0,
+            },
+            Size { value: 3.0 },
+            ResourceTag,
+        ));
+    }
+
+    fn spawn_initial_population(&mut self, initial_agents: usize, initial_resources: usize) {
+        for _ in 0..initial_agents {
+            let x = self.rng.random_range(0.0..self.canvas_width);
+            let y = self.rng.random_range(0.0..self.canvas_height);
+            let genes = self.generate_random_genes();
+            self.spawn_agent(x, y, genes, 0);
+        }
+
+        for _ in 0..initial_resources {
+            self.spawn_resource();
+        }
+    }
+
+    fn generate_random_genes(&mut self) -> Genes {
+        Genes::random_with_rng(&mut self.rng)
+    }
+
+    fn clamp_position(&self, x: f64, y: f64) -> (f64, f64) {
+        let safe_x = if x.is_finite() {
+            x.clamp(0.0, self.canvas_width)
+        } else {
+            self.canvas_width * 0.5
+        };
+        let safe_y = if y.is_finite() {
+            y.clamp(0.0, self.canvas_height)
+        } else {
+            self.canvas_height * 0.5
+        };
+        (safe_x, safe_y)
+    }
+
+    pub fn maintain_resource_floor(&mut self, target_resources: usize) {
+        let target_resources = target_resources.min(self.max_resources);
+        let deficit = target_resources.saturating_sub(self.get_resource_count());
+        for _ in 0..deficit.min(8) {
+            self.spawn_resource();
+        }
+    }
+
+    pub fn get_agent_count(&self) -> usize {
+        self.world.query::<&AgentTag>().iter().count()
+    }
+
+    pub fn get_resource_count(&self) -> usize {
+        self.world.query::<&ResourceTag>().iter().count()
+    }
+
+    pub fn add_agent(&mut self, x: f64, y: f64) {
+        if self.get_agent_count() < self.max_agents {
+            let genes = self.generate_random_genes();
+            self.spawn_agent(x, y, genes, 0);
+        }
+    }
+
+    pub fn add_resource(&mut self, x: f64, y: f64) {
+        if self.get_resource_count() < self.max_resources {
+            let (clamped_x, clamped_y) = self.clamp_position(x, y);
+            let _entity = self.world.spawn((
+                Position {
+                    x: clamped_x,
+                    y: clamped_y,
+                },
+                Resource {
+                    energy: 15.0,
+                    max_energy: 75.0,
+                    size: 4.0,
+                    growth_rate: 0.3,
+                    regeneration_rate: 0.14,
+                    age: 0.0,
+                    target_energy: 75.0,
+                    is_spawning: true,
+                    spawn_fade: 0.35,
+                    is_depleting: false,
+                    deplete_fade: 0.0,
+                },
+                Size { value: 4.0 },
+                ResourceTag,
+            ));
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.reset_with_population(100, 500);
+    }
+
+    pub fn reset_with_population(&mut self, initial_agents: usize, initial_resources: usize) {
+        self.reset_with_population_and_seed(initial_agents, initial_resources, self.seed);
+    }
+
+    pub fn reset_with_population_and_seed(
+        &mut self,
+        initial_agents: usize,
+        initial_resources: usize,
+        seed: Option<u64>,
+    ) {
+        self.world = World::new();
+        self.spatial_grid.clear();
+        let (rng, effective_seed) = Self::rng_from_seed(seed);
+        self.rng = rng;
+        self.seed = seed;
+        self.effective_seed = effective_seed;
+        self.target_agents = initial_agents.min(self.max_agents);
+        self.consumption_events_this_frame = 0;
+        self.total_consumption_events = 0;
+        self.birth_events_this_frame = 0;
+        self.death_events_this_frame = 0;
+        self.kill_events_this_frame = 0;
+        self.total_birth_events = 0;
+        self.total_death_events = 0;
+        self.total_kill_events = 0;
+        self.frame_events.clear();
+        self.spawn_initial_population(
+            initial_agents.min(self.max_agents),
+            initial_resources.min(self.max_resources),
+        );
+    }
+
+    pub fn get_agents(&self) -> Vec<(Position, Velocity, Energy, Age, AgentState, Genes, Size)> {
+        self.world
+            .query::<(
+                &Position,
+                &Velocity,
+                &Energy,
+                &Age,
+                &AgentState,
+                &Genes,
+                &Size,
+            )>()
+            .with::<&AgentTag>()
+            .iter()
+            .map(|(pos, vel, energy, age, state, genes, size)| {
+                (
+                    pos.clone(),
+                    vel.clone(),
+                    energy.clone(),
+                    age.clone(),
+                    state.clone(),
+                    genes.clone(),
+                    size.clone(),
+                )
+            })
+            .collect()
+    }
+
+    pub fn get_agent_snapshots(&self) -> Vec<crate::agent::Agent> {
+        self.world
+            .query::<(
+                &Position,
+                &Velocity,
+                &Energy,
+                &Age,
+                &AgentState,
+                &Genes,
+                &DeathAnimation,
+                &SpawnAnimation,
+            )>()
+            .with::<&AgentTag>()
+            .iter()
+            .map(
+                |(pos, vel, energy, age, state, genes, death_anim, spawn_anim)| {
+                    crate::agent::Agent {
+                        x: pos.x,
+                        y: pos.y,
+                        dx: vel.dx,
+                        dy: vel.dy,
+                        energy: energy.current,
+                        max_energy: energy.max,
+                        age: age.value,
+                        genes: genes.clone(),
+                        target_x: state.target_x,
+                        target_y: state.target_y,
+                        state: match state.state {
+                            AgentStateEnum::Seeking => crate::agent::AgentState::Seeking,
+                            AgentStateEnum::Hunting => crate::agent::AgentState::Hunting,
+                            AgentStateEnum::Feeding => crate::agent::AgentState::Feeding,
+                            AgentStateEnum::Reproducing => crate::agent::AgentState::Reproducing,
+                            AgentStateEnum::Fighting => crate::agent::AgentState::Fighting,
+                            AgentStateEnum::Fleeing => crate::agent::AgentState::Fleeing,
+                        },
+                        last_reproduction: state.last_reproduction,
+                        kills: state.kills,
+                        generation: state.generation,
+                        death_fade: death_anim.fade,
+                        death_reason: death_anim.is_dying.then_some(match death_anim.reason {
+                            DeathReason::Starvation => crate::agent::DeathReason::Starvation,
+                            DeathReason::OldAge => crate::agent::DeathReason::OldAge,
+                            DeathReason::KilledByPredator => {
+                                crate::agent::DeathReason::KilledByPredator
+                            }
+                            DeathReason::Combat => crate::agent::DeathReason::Combat,
+                            DeathReason::NaturalCauses => crate::agent::DeathReason::NaturalCauses,
+                        }),
+                        is_dying: death_anim.is_dying,
+                        spawn_fade: spawn_anim.fade,
+                        spawn_position: spawn_anim.spawn_position,
+                    }
+                },
+            )
+            .collect()
+    }
+
+    pub fn get_resources(&self) -> Vec<(Position, Resource, Size)> {
+        self.world
+            .query::<(&Position, &Resource, &Size)>()
+            .with::<&ResourceTag>()
+            .iter()
+            .map(|(pos, resource, _)| {
+                (
+                    pos.clone(),
+                    resource.clone(),
+                    Size {
+                        value: resource.size,
+                    },
+                )
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod test_helpers {
+    use super::*;
+
+    pub(crate) fn baseline_genes() -> Genes {
+        let mut genes = Genes::new();
+        genes.speed = 2.0;
+        genes.sense_range = 140.0;
+        genes.size = 1.0;
+        genes.energy_efficiency = 1.0;
+        genes.reproduction_threshold = 60.0;
+        genes.mutation_rate = 0.03;
+        genes.aggression = 0.2;
+        genes.is_predator = 0.0;
+        genes.hunting_speed = 1.2;
+        genes.attack_power = 0.8;
+        genes.defense = 1.0;
+        genes.stealth = 0.2;
+        genes.pack_mentality = 0.2;
+        genes.territory_size = 80.0;
+        genes.metabolism = 1.0;
+        genes.intelligence = 1.0;
+        genes.stamina = 1.0;
+        genes.personal_space = 10.0;
+        genes
+    }
+
+    pub(crate) fn spawn_test_resource(world: &mut EcsWorld, x: f64, y: f64) -> Entity {
+        world.world.spawn((
+            Position { x, y },
+            Resource {
+                energy: 80.0,
+                max_energy: 100.0,
+                size: 5.0,
+                growth_rate: 0.3,
+                regeneration_rate: 0.1,
+                age: 0.0,
+                target_energy: 100.0,
+                is_spawning: false,
+                spawn_fade: 1.0,
+                is_depleting: false,
+                deplete_fade: 0.0,
+            },
+            Size { value: 5.0 },
+            ResourceTag,
+        ))
+    }
+
+    pub(crate) fn set_energy_and_age(world: &mut EcsWorld, entity: Entity, energy: f64, age: f64) {
+        world
+            .world
+            .get::<&mut Energy>(entity)
+            .expect("agent energy")
+            .current = energy;
+        world
+            .world
+            .get::<&mut Age>(entity)
+            .expect("agent age")
+            .value = age;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resource_floor_replenishes_up_to_eight_per_tick_and_respects_cap() {
+        let mut world = EcsWorld::new_with_population_and_seed(100.0, 100.0, 10, 12, 0, 0, Some(7));
+        world.maintain_resource_floor(15);
+        assert_eq!(world.get_resource_count(), 8);
+
+        world.maintain_resource_floor(15);
+        assert_eq!(world.get_resource_count(), 12);
+    }
+
+    #[test]
+    fn add_agent_and_add_resource_clamp_non_finite_coordinates_and_respect_caps() {
+        let mut world = EcsWorld::new_with_population_and_seed(100.0, 80.0, 1, 1, 0, 0, Some(8));
+        world.add_agent(f64::NAN, 999.0);
+        world.add_agent(10.0, 10.0);
+        assert_eq!(world.get_agent_count(), 1);
+
+        let agents = world.get_agent_snapshots();
+        assert_eq!(agents[0].x, 50.0);
+        assert_eq!(agents[0].y, 80.0);
+
+        world.add_resource(-50.0, f64::INFINITY);
+        world.add_resource(10.0, 10.0);
+        assert_eq!(world.get_resource_count(), 1);
+
+        let resources = world.get_resources();
+        assert_eq!(resources[0].0.x, 0.0);
+        assert_eq!(resources[0].0.y, 40.0);
+    }
+}

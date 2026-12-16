@@ -9,11 +9,18 @@ BUILD_VERSION="$(printf '%s' "${RAW_BUILD_VERSION}" | tr -c 'A-Za-z0-9._-' '-')"
 "${ROOT_DIR}/scripts/build-wasm.sh"
 
 rm -rf "${DIST_DIR}"
-mkdir -p "${DIST_DIR}/pkg"
+mkdir -p "${DIST_DIR}/pkg" "${DIST_DIR}/styles" "${DIST_DIR}/js"
 
 sed \
-  "s#\"./pkg/evo_1.js\"#\"./pkg/evo_1.js?v=${BUILD_VERSION}\"#" \
+  -e "s#styles/app\.css?v=dev#styles/app.css?v=${BUILD_VERSION}#g" \
+  -e "s#js/app\.js?v=dev#js/app.js?v=${BUILD_VERSION}#g" \
   "${ROOT_DIR}/index.html" > "${DIST_DIR}/index.html"
+
+sed \
+  "s#\.\./pkg/evo_1\.js#../pkg/evo_1.js?v=${BUILD_VERSION}#g" \
+  "${ROOT_DIR}/js/app.js" > "${DIST_DIR}/js/app.js"
+
+cp "${ROOT_DIR}/styles/app.css" "${DIST_DIR}/styles/app.css"
 node "${ROOT_DIR}/scripts/write-sentry-config.mjs" evo-1 "${DIST_DIR}/sentry-config.js" "${BUILD_VERSION}"
 cp "${ROOT_DIR}/LICENSE" "${DIST_DIR}/LICENSE"
 cp "${ROOT_DIR}/sentry.js" "${DIST_DIR}/sentry.js"

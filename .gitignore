@@ -4,6 +4,7 @@ target/
 # WebAssembly build output
 pkg/
 dist/
+node_modules/
 
 # IDE files
 .vscode/

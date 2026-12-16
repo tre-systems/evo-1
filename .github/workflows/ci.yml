@@ -24,7 +24,7 @@ jobs:
           targets: wasm32-unknown-unknown
 
       - name: Install nightly Rust for threaded WASM
-        run: rustup toolchain install nightly-2024-08-02 --component rust-src --target wasm32-unknown-unknown
+        run: rustup toolchain install nightly-2026-05-01 --component rust-src --target wasm32-unknown-unknown
 
       - name: Install Graphviz
         run: sudo apt-get update && sudo apt-get install -y graphviz
@@ -56,20 +56,35 @@ jobs:
         run: cargo check --locked --target wasm32-unknown-unknown
 
       - name: Check threaded WASM target
-        run: RUSTFLAGS="-C target-feature=+atomics,+bulk-memory" RUSTUP_TOOLCHAIN=nightly-2024-08-02 cargo check --locked --target wasm32-unknown-unknown --features wasm-bindgen-rayon -Z build-std=panic_abort,std
+        run: >-
+          RUSTFLAGS='--cfg getrandom_backend="wasm_js" -C target-feature=+atomics,+bulk-memory -C link-arg=--shared-memory -C link-arg=--max-memory=1073741824 -C link-arg=--import-memory -C link-arg=--export=__heap_base -C link-arg=--export=__wasm_init_tls -C link-arg=--export=__tls_size -C link-arg=--export=__tls_align -C link-arg=--export=__tls_base'
+          RUSTUP_TOOLCHAIN=nightly-2026-05-01
+          cargo check --locked --target wasm32-unknown-unknown --features wasm-bindgen-rayon -Z build-std=panic_abort,std
 
       - name: Install wasm-pack
-        run: cargo install wasm-pack --locked --version 0.13.1
+        run: cargo install wasm-pack --locked --version 0.15.0
 
       - name: Check Cloudflare Pages bundle
         run: ./scripts/build-pages.sh
 
-      - name: Check Pages routing and WASM isolation
+      - name: Setup Node.js and Playwright
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install npm dependencies and Chromium
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Check Pages routing, WASM isolation, and browser smoke E2E
         run: |
           npx --yes wrangler@4 pages dev dist --ip 127.0.0.1 --port 8788 &
           trap 'kill "$!" 2>/dev/null || true' EXIT
           curl -fsS --retry 60 --retry-connrefused --retry-delay 1 http://127.0.0.1:8788/ > /dev/null
           node scripts/check-routing.mjs
+          node scripts/smoke-browser.mjs
 
   deploy-pages:
     name: Deploy Cloudflare Pages
@@ -92,10 +107,10 @@ jobs:
           targets: wasm32-unknown-unknown
 
       - name: Install nightly Rust for threaded WASM
-        run: rustup toolchain install nightly-2024-08-02 --component rust-src --target wasm32-unknown-unknown
+        run: rustup toolchain install nightly-2026-05-01 --component rust-src --target wasm32-unknown-unknown
 
       - name: Install wasm-pack
-        run: cargo install wasm-pack --locked --version 0.13.1
+        run: cargo install wasm-pack --locked --version 0.15.0
 
       - name: Build Cloudflare Pages bundle
         run: ./scripts/build-pages.sh

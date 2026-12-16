@@ -1,0 +1,107 @@
+use crate::render_data::{
+    pack_agent_instances, pack_resource_instances, ColorLens, ViewportTransform,
+};
+use crate::simulation::Simulation;
+use js_sys::Float32Array;
+use wasm_bindgen::prelude::*;
+use wasm_bindgen_futures::JsFuture;
+
+const ORGANISMS_WGSL: &str = include_str!("organisms.wgsl");
+
+#[wasm_bindgen(module = "/src/renderer/webgpu_bridge.js")]
+extern "C" {
+    #[wasm_bindgen(js_name = createWebGpuRenderer, catch)]
+    fn create_webgpu_renderer(
+        canvas_id: &str,
+        shader_source: &str,
+    ) -> Result<js_sys::Promise, JsValue>;
+
+    #[wasm_bindgen(js_name = renderWebGpu, catch)]
+    #[allow(clippy::too_many_arguments)]
+    fn render_webgpu(
+        renderer: &JsValue,
+        agents: &Float32Array,
+        agent_count: u32,
+        resources: &Float32Array,
+        resource_count: u32,
+        world_width: f32,
+        world_height: f32,
+        scale: f32,
+        center_world_x: f32,
+        center_world_y: f32,
+        time: f32,
+        color_mode: f32,
+    ) -> Result<(), JsValue>;
+}
+
+pub struct WebGpuBackend {
+    renderer: JsValue,
+    agent_buffer: Vec<f32>,
+    resource_buffer: Vec<f32>,
+}
+
+impl WebGpuBackend {
+    pub async fn create(canvas_id: &str) -> Result<Self, String> {
+        let promise = create_webgpu_renderer(canvas_id, ORGANISMS_WGSL)
+            .map_err(|err| format_js_error(&err))?;
+        let renderer = JsFuture::from(promise)
+            .await
+            .map_err(|err| format_js_error(&err))?;
+        Ok(Self {
+            renderer,
+            agent_buffer: Vec::new(),
+            resource_buffer: Vec::new(),
+        })
+    }
+
+    pub fn render(
+        &mut self,
+        simulation: &Simulation,
+        viewport: ViewportTransform,
+        time: f32,
+        color_lens: ColorLens,
+    ) {
+        let agents = simulation.get_agents();
+        let resources = simulation.get_resources();
+
+        pack_agent_instances(&agents, &mut self.agent_buffer);
+        pack_resource_instances(&resources, &mut self.resource_buffer);
+
+        let agents_array = unsafe { Float32Array::view(&self.agent_buffer) };
+        let resources_array = unsafe { Float32Array::view(&self.resource_buffer) };
+
+        if let Err(error) = render_webgpu(
+            &self.renderer,
+            &agents_array,
+            agents.len() as u32,
+            &resources_array,
+            resources.len() as u32,
+            viewport.world_width,
+            viewport.world_height,
+            viewport.scale,
+            viewport.center_world_x,
+            viewport.center_world_y,
+            time,
+            color_lens.as_f32(),
+        ) {
+            web_sys::console::error_1(&format!("WebGPU render failed: {:?}", error).into());
+        }
+    }
+}
+
+pub(crate) fn format_js_error(error: &JsValue) -> String {
+    let raw = if let Some(msg) = error.as_string() {
+        msg
+    } else {
+        js_sys::Reflect::get(error, &"message".into())
+            .ok()
+            .and_then(|value| value.as_string())
+            .unwrap_or_else(|| format!("{error:?}"))
+    };
+    raw.lines()
+        .next()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .unwrap_or("WebGPU unavailable")
+        .to_string()
+}

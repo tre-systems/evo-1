@@ -1,32 +1,34 @@
 # evo-1
 
-evo-1 is a Rust evolutionary simulation with two supported runtimes: a native headless runner for experiments and a WebAssembly browser app for interactive visualization.
+`evo-1` is a Rust selection-field evolutionary ecology simulation with two supported runtimes: a native headless runner for reproducible experiments and a WebAssembly browser app for interactive visualization.
 
-It is the first project in the TRE evo series: a selection-field ecology sandbox for watching agents compete, feed, reproduce, and diverge under visible selection pressure.
+It is the first project in the TRE evo series: a bounded selection-field ecology sandbox where organisms forage, flee, hunt, fight, reproduce, and diverge under visible selection pressure.
 
 ## What It Contains
 
-- ECS-based simulation state using `hecs`.
-- Spatial-grid lookups for nearby agents and resources.
-- Genetic traits, reproduction, resource consumption, death, and predator/prey interactions.
-- Native headless execution with Rayon-enabled resource updates.
-- Browser execution with WebGPU rendering, WebGL/Canvas2D fallbacks, and optional `wasm-bindgen-rayon` worker-pool support.
-- Graphviz architecture diagrams committed as source `.dot` files and rendered PNGs.
+- Modular ECS simulation state using `hecs` (`src/ecs/`), split across components, spatial hash grid, motion settings, tactical decisions, consumption/combat/death interactions, and reproduction.
+- Deterministic seeded simulation core (`SimulationConfig::seed` / `HeadlessConfig::seed` / browser scenario seeds) with bit-identical sequential and parallel resource updates.
+- Genetic traits, crossover blending, bounded Gaussian mutation, and heritable predator/prey dynamics (`src/genes.rs`).
+- Native headless experiment runner with Rayon-enabled resource updates (`src/headless.rs`, `src/bin/headless.rs`).
+- Browser app (`index.html`, `styles/app.css`, `js/app.js`) with scenario presets, active seed readout, pause/step/tempo controls, trait color lenses, interactive food/cell canvas tools, pan/zoom, responsive mobile sheet, optional `wasm-bindgen-rayon` worker pool, and graceful WebGPU -> WebGL -> Canvas2D rendering fallbacks (`src/renderer/`).
+- Graphviz architecture diagrams committed as `.dot` sources and rendered PNGs under `docs/diagrams/`.
 
 ## Quick Start
 
 ### Prerequisites
 
-- Rust stable for native builds and standard checks.
-- `wasm32-unknown-unknown` for the stable WASM check.
-- `nightly-2024-08-02` with `rust-src` for the threaded WASM build.
-- `wasm-pack` `0.13.1` for browser packages.
+- Rust stable (`rustfmt`, `clippy`) for native builds and standard checks.
+- `wasm32-unknown-unknown` target on stable for WASM checks.
+- `nightly-2026-05-01` with `rust-src` and `wasm32-unknown-unknown` for the threaded WASM build.
+- `wasm-pack` `0.15.0` for browser packages.
+- Node.js + npm (for Playwright browser smoke verification and Wrangler Pages testing).
 - Graphviz for diagram rendering.
 
 ```bash
 rustup target add wasm32-unknown-unknown
-rustup toolchain install nightly-2024-08-02 --component rust-src --target wasm32-unknown-unknown
-cargo install wasm-pack --locked --version 0.13.1
+rustup toolchain install nightly-2026-05-01 --component rust-src --target wasm32-unknown-unknown
+cargo install wasm-pack --locked --version 0.15.0
+npm install
 # Install Graphviz with your package manager; on macOS:
 brew install graphviz
 ```
@@ -60,10 +62,14 @@ npx wrangler pages deploy dist --project-name evo-1
 
 For the Pages dashboard/Git integration, use `./scripts/build-pages.sh` as the build command and `dist` as the build output directory.
 
-The bundle includes `public/404.html` at its root so missing pages and assets
-return HTTP 404. With `npx wrangler pages dev dist --port 8788` running,
-use `node scripts/check-routing.mjs` to verify routing, isolation headers and the
-WASM file. Pass an origin as the first argument to check a deployed site.
+The bundle includes `public/404.html` at its root so missing pages and assets return HTTP 404. With `npx wrangler pages dev dist --ip 127.0.0.1 --port 8788` running, verify routes, isolation headers, and desktop + mobile browser behavior:
+
+```bash
+node scripts/check-routing.mjs
+node scripts/smoke-browser.mjs
+```
+
+Pass an origin as the first argument to either script to verify a deployed site.
 
 ### Headless Runner
 
@@ -96,7 +102,7 @@ Run the full local check suite before pushing code changes:
 ./scripts/check.sh
 ```
 
-It runs formatting, clippy, tests, stable WASM checking, the pinned threaded-WASM check, and Graphviz diagram validation.
+It runs formatting, clippy, unit/integration tests, stable WASM checking, the pinned threaded-WASM check (`nightly-2026-05-01`), and Graphviz diagram validation.
 
 Refresh rendered diagrams after editing `.dot` files:
 
@@ -107,6 +113,7 @@ node scripts/check-diagrams.mjs
 
 ## Documentation
 
+- [Agent Notes](AGENTS.md) - verification gate, code map, and architectural rules.
 - [Architecture and Patterns](docs/implementation.md) - runtime boundaries, module map, frame pipeline, and recurring implementation patterns.
 - [Product Vision](docs/vision.md) - original ambition, research notes, and iteration roadmap.
 - [API Reference](docs/api-reference.md) - public Rust, WASM, and headless interfaces.
@@ -117,7 +124,7 @@ node scripts/check-diagrams.mjs
 
 ## Browser Requirements
 
-The browser app needs a modern browser with WebAssembly and WebGPU. It falls back to WebGL or Canvas2D when WebGPU is unavailable. Web Workers and `SharedArrayBuffer` require cross-origin isolation; use `python3 server.py` locally so those headers are present.
+The browser app uses WebGPU when available and degrades gracefully to WebGL or Canvas2D when WebGPU is unavailable. Web Workers and `SharedArrayBuffer` require cross-origin isolation; use `python3 server.py` or `npx wrangler pages dev dist` locally so COOP/COEP headers are present.
 
 ## License
 

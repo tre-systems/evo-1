@@ -11,6 +11,12 @@
 /index.html
   Cache-Control: no-cache
 
+/styles/*
+  Cache-Control: no-cache
+
+/js/*
+  Cache-Control: no-cache
+
 /pkg/*
   Cache-Control: no-cache
 

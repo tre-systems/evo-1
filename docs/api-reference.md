@@ -26,12 +26,20 @@ let stats = simulation.get_stats();
 ### `Simulation`
 
 - `Simulation::new() -> Self`
+- `Simulation::with_seed(seed: u64) -> Self`
 - `Simulation::new_with_config(config: SimulationConfig) -> Self`
 - `Simulation::new_with_config_and_capabilities(config: SimulationConfig, runtime_capabilities: RuntimeCapabilities) -> Self`
 - `update(&mut self)`
 - `add_agent(&mut self, x: f64, y: f64)`
 - `add_resource(&mut self, x: f64, y: f64)`
 - `reset(&mut self)`
+- `reset_with_seed(&mut self, seed: Option<u64>)`
+- `reset_with_config(&mut self, config: SimulationConfig)`
+- `set_seed(&mut self, seed: Option<u64>)`
+- `active_seed(&self) -> u64`
+- `configured_seed(&self) -> Option<u64>`
+- `step(&self) -> u64`
+- `time(&self) -> f64`
 - `set_runtime_capabilities(&mut self, runtime_capabilities: RuntimeCapabilities)`
 - `runtime_capabilities(&self) -> RuntimeCapabilities`
 - `set_motion_controls(&mut self, smoothness: f64, speed_scale: f64, wander: f64)`
@@ -105,6 +113,7 @@ Native headless runs enable `parallel_resources` after initializing Rayon. Brows
 
 ```rust
 pub struct SimulationStats {
+    pub step: u64,
     pub agent_count: usize,
     pub resource_count: usize,
     pub total_energy: f64,
@@ -166,14 +175,26 @@ console.log(simulation.get_stats());
 
 ### `EvoOneSimulation`
 
-- `createEvoOneSimulation(canvas_id?: string) -> Promise<EvoOneSimulation>`
+- `createEvoOneSimulation(canvas_id?: string, seed?: number) -> Promise<EvoOneSimulation>`
 - `new(canvas_id?: string) -> EvoOneSimulation`
 - `update()`
+- `render_only()`
 - `get_stats() -> object`
 - `add_agent(x: number, y: number)`
 - `add_resource(x: number, y: number)`
 - `reset()`
+- `reset_with_seed(seed?: number)`
+- `reset_with_scenario(initial_agents: number, initial_resources: number, max_agents: number, max_resources: number, seed?: number)`
+- `get_seed() -> number`
+- `get_seed_text() -> string`
+- `get_step() -> number`
+- `get_world_width() -> number`
+- `get_world_height() -> number`
 - `get_rendering_mode() -> string`
+- `get_rendering_detail() -> string`
+- `set_camera(zoom: number, pan_x: number, pan_y: number)`
+- `set_color_mode(mode: number)`
+- `canvas_to_world(canvas_x: number, canvas_y: number, canvas_width: number, canvas_height: number) -> number[]`
 - `set_parallel_resources_enabled(enabled: boolean)`
 - `is_parallel_resources_enabled() -> boolean`
 - `set_motion_controls(smoothness: number, speedScale: number, wander: number)`
