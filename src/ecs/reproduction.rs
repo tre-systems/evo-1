@@ -68,6 +68,7 @@ pub(crate) fn handle_reproduction_with_scale(ecs_world: &mut EcsWorld, reproduct
                 let offspring_y = ((pos1.y + pos2.y) / 2.0).clamp(0.0, ecs_world.canvas_height);
                 let offspring_generation = state1.generation.max(state2.generation) + 1;
 
+                let offspring_hue = offspring_genes.color_hue;
                 let offspring = ecs_world.spawn_agent(
                     offspring_x,
                     offspring_y,
@@ -80,6 +81,7 @@ pub(crate) fn handle_reproduction_with_scale(ecs_world: &mut EcsWorld, reproduct
                     agent: offspring,
                     generation: offspring_generation,
                 });
+                ecs_world.push_visual_pulse(offspring_x, offspring_y, offspring_hue, 0, 0.72, 22.0);
 
                 update_parent_after_birth(ecs_world, *entity1, age1.value);
                 update_parent_after_birth(ecs_world, *entity2, age2.value);

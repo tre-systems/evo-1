@@ -1,6 +1,6 @@
 use super::perception::{
     build_decision_context, choose_agent_decision, collect_nearby_percepts, compute_avoidance,
-    read_self_snapshot, AgentDecision,
+    compute_flocking, read_self_snapshot, AgentDecision,
 };
 use super::{
     Age, AgentState, AgentStateEnum, EcsWorld, Energy, Genes, MotionSettings, Position,
@@ -39,6 +39,16 @@ pub(crate) fn update_single_agent(
         snapshot.pos_y,
         snapshot.personal_space,
     );
+    let (flock_dx, flock_dy) = compute_flocking(
+        &nearby_agents,
+        snapshot.pos_x,
+        snapshot.pos_y,
+        snapshot.own_color_hue,
+        snapshot.own_pack_mentality,
+        snapshot.own_is_predator,
+        snapshot.personal_space,
+        snapshot.sense_range,
+    );
 
     let random_turn = ecs_world.rng.random::<f64>() < motion_settings.wander_probability();
     let random_turn_angle = ecs_world.rng.random_range(0.0..2.0 * std::f64::consts::PI);
@@ -53,6 +63,7 @@ pub(crate) fn update_single_agent(
         motion_settings,
         decision,
         (avoidance_dx, avoidance_dy),
+        (flock_dx, flock_dy),
         random_turn,
         random_turn_angle,
         fallback_angle,
@@ -70,6 +81,7 @@ fn apply_agent_step(
     motion_settings: MotionSettings,
     decision: AgentDecision,
     avoidance: (f64, f64),
+    flocking: (f64, f64),
     random_turn: bool,
     random_turn_angle: f64,
     fallback_angle: f64,
@@ -151,6 +163,43 @@ fn apply_agent_step(
             has_desired_velocity = true;
         }
 
+        let (flock_dx, flock_dy) = flocking;
+        if flock_dx != 0.0 || flock_dy != 0.0 {
+            let flock_gain = match decision.state {
+                AgentStateEnum::Seeking => 0.42,
+                AgentStateEnum::Hunting | AgentStateEnum::Fleeing => 0.28,
+                AgentStateEnum::Reproducing => 0.22,
+                AgentStateEnum::Feeding | AgentStateEnum::Fighting => 0.10,
+            };
+            desired_dx += flock_dx * base_speed * flock_gain;
+            desired_dy += flock_dy * base_speed * flock_gain;
+            has_desired_velocity = true;
+        }
+
+        // Smooth inward edge repulsion prevents wall-hugging and keeps trails seamless.
+        let edge_margin = (canvas_width.min(canvas_height) * 0.14).clamp(10.0, 58.0);
+        let mut edge_dx = 0.0;
+        let mut edge_dy = 0.0;
+        if pos.x < edge_margin {
+            let t = (edge_margin - pos.x) / edge_margin;
+            edge_dx += t * t;
+        } else if pos.x > canvas_width - edge_margin {
+            let t = (pos.x - (canvas_width - edge_margin)) / edge_margin;
+            edge_dx -= t * t;
+        }
+        if pos.y < edge_margin {
+            let t = (edge_margin - pos.y) / edge_margin;
+            edge_dy += t * t;
+        } else if pos.y > canvas_height - edge_margin {
+            let t = (pos.y - (canvas_height - edge_margin)) / edge_margin;
+            edge_dy -= t * t;
+        }
+        if edge_dx != 0.0 || edge_dy != 0.0 {
+            desired_dx += edge_dx * base_speed * 1.75;
+            desired_dy += edge_dy * base_speed * 1.75;
+            has_desired_velocity = true;
+        }
+
         if has_desired_velocity {
             let mut steering_response = motion_settings.steering_response();
             if matches!(
@@ -175,17 +224,20 @@ fn apply_agent_step(
         pos.x += vel.dx * delta_time;
         pos.y += vel.dy * delta_time;
 
-        if pos.x < 0.0 {
-            pos.x = canvas_width;
+        let pad = 1.0_f64.min(canvas_width * 0.02).min(canvas_height * 0.02);
+        if pos.x < pad {
+            pos.x = pad;
+            vel.dx = vel.dx.abs() * 0.75;
+        } else if pos.x > canvas_width - pad {
+            pos.x = canvas_width - pad;
+            vel.dx = -vel.dx.abs() * 0.75;
         }
-        if pos.x > canvas_width {
-            pos.x = 0.0;
-        }
-        if pos.y < 0.0 {
-            pos.y = canvas_height;
-        }
-        if pos.y > canvas_height {
-            pos.y = 0.0;
+        if pos.y < pad {
+            pos.y = pad;
+            vel.dy = vel.dy.abs() * 0.75;
+        } else if pos.y > canvas_height - pad {
+            pos.y = canvas_height - pad;
+            vel.dy = -vel.dy.abs() * 0.75;
         }
     }
 
@@ -265,5 +317,36 @@ mod tests {
             .get::<&SpawnAnimation>(agent)
             .expect("spawn anim");
         assert!(spawn.fade > 0.0);
+    }
+
+    #[test]
+    fn edge_repulsion_steers_agents_smoothly_inward_near_walls() {
+        let mut world =
+            EcsWorld::new_with_population_and_seed(400.0, 400.0, 10, 10, 0, 0, Some(23));
+        let agent = world.spawn_agent(6.0, 200.0, baseline_genes(), 0);
+        {
+            let mut vel = world
+                .world
+                .get::<&mut Velocity>(agent)
+                .expect("agent velocity");
+            vel.dx = -2.0;
+            vel.dy = 0.0;
+        }
+
+        world.update_spatial_grid();
+        world.update_single_agent_optimized_with_motion(
+            agent,
+            0.2,
+            400.0,
+            400.0,
+            MotionSettings::new(0.4, 1.0, 0.0),
+        );
+
+        let vel = world.world.get::<&Velocity>(agent).expect("agent velocity");
+        assert!(
+            vel.dx > -2.0,
+            "edge repulsion should push leftward velocity back inward, got {}",
+            vel.dx
+        );
     }
 }

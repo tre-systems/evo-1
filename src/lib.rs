@@ -160,6 +160,19 @@ impl EvoOneSimulation {
         }
     }
 
+    pub fn set_fill_screen(&mut self, enabled: bool) {
+        if let Some(renderer) = &mut self.renderer {
+            renderer.set_cover_viewport(enabled);
+        }
+    }
+
+    pub fn is_fill_screen(&self) -> bool {
+        self.renderer
+            .as_ref()
+            .map(renderer::WebRenderer::cover_viewport)
+            .unwrap_or(true)
+    }
+
     pub fn set_color_mode(&mut self, mode: u32) {
         if let Some(renderer) = &mut self.renderer {
             renderer.set_color_mode(mode);
@@ -214,12 +227,14 @@ impl EvoOneSimulation {
             .as_ref()
             .map(renderer::WebRenderer::camera)
             .unwrap_or_default();
-        let viewport = render_data::ViewportTransform::new(
+        let cover_viewport = self.is_fill_screen();
+        let viewport = render_data::ViewportTransform::with_framing(
             config.width as f32,
             config.height as f32,
             canvas_width,
             canvas_height,
             camera,
+            cover_viewport,
         );
         let (wx, wy) = viewport.canvas_to_world(canvas_x, canvas_y);
         vec![wx, wy]

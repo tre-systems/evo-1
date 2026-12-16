@@ -61,6 +61,10 @@ impl Canvas2dBackend {
             self.draw_agent(agent, color_lens, trail_persistence);
         }
 
+        for pulse in simulation.get_visual_pulses() {
+            self.draw_pulse(pulse, viewport.scale);
+        }
+
         if let Some(marker) = selection {
             self.draw_selection_ring(marker, viewport.scale);
         }
@@ -216,6 +220,29 @@ impl Canvas2dBackend {
         ctx.fill();
 
         ctx.restore();
+    }
+
+    fn draw_pulse(&self, pulse: &crate::ecs::VisualPulse, scale: f32) {
+        let ctx = &self.ctx;
+        let progress = (pulse.age / pulse.max_age.max(0.05)).clamp(0.0, 1.0);
+        let fade = (1.0 - progress) * (1.0 - progress);
+        let radius = f64::from(pulse.radius * (0.4 + progress * 1.1));
+        let stroke = match pulse.kind {
+            1 => format!("rgba(255, 108, 64, {:.3})", fade * 0.72),
+            2 => format!("rgba(108, 245, 158, {:.3})", fade * 0.65),
+            _ => format!("hsla({:.1}, 84%, 72%, {:.3})", pulse.hue, fade * 0.68),
+        };
+        ctx.set_stroke_style_str(&stroke);
+        ctx.set_line_width(1.4 / f64::from(scale.max(0.25)));
+        ctx.begin_path();
+        let _ = ctx.arc(
+            f64::from(pulse.x),
+            f64::from(pulse.y),
+            radius,
+            0.0,
+            std::f64::consts::TAU,
+        );
+        ctx.stroke();
     }
 
     fn draw_selection_ring(&self, marker: SelectionMarker, scale: f32) {

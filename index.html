@@ -51,7 +51,7 @@
           id="canvas"
           width="1000"
           height="800"
-          title="Click to drop food · Shift+Click spawn · Alt+Click inspect · Drag to pan · Scroll to zoom · Space pause · H controls"
+          title="Click to drop food · Shift+Click spawn · Alt+Click inspect · Drag to pan · Scroll to zoom · Space pause · F frame · M sound · H controls"
           aria-label="Interactive selection-field ecology simulation canvas"
         ></canvas>
       </main>
@@ -258,10 +258,35 @@
                 />
               </div>
 
-              <div class="camera-row" role="group" aria-label="Camera zoom and fit">
+              <div class="camera-row" role="group" aria-label="Camera zoom and framing">
                 <button id="zoomOutBtn" type="button" aria-label="Zoom out">Zoom −</button>
                 <button id="zoomInBtn" type="button" aria-label="Zoom in">Zoom +</button>
-                <button id="fitViewBtn" type="button" aria-label="Fit world to view">Fit View</button>
+                <button id="fitViewBtn" type="button" aria-label="Toggle fill screen or fit full world">Fit World</button>
+              </div>
+
+              <div class="audio-row">
+                <button
+                  id="soundToggleBtn"
+                  type="button"
+                  aria-pressed="false"
+                  aria-label="Toggle ambient ecology soundscape"
+                >
+                  Sound: Off
+                </button>
+                <div class="control-row audio-volume-wrap">
+                  <div class="control-heading">
+                    <label class="control-name" for="soundVolume">Volume</label>
+                    <output class="control-output" id="soundVolumeValue" for="soundVolume">35%</output>
+                  </div>
+                  <input
+                    id="soundVolume"
+                    type="range"
+                    min="0"
+                    max="100"
+                    step="5"
+                    value="35"
+                  />
+                </div>
               </div>
 
               <fieldset class="tool-fieldset">
@@ -287,7 +312,7 @@
               </fieldset>
 
               <p class="hint-copy">
-                Click drops food · Shift+Click spawns cell · Alt+Click inspects · Drag pans · Scroll zooms · Keys: Space pause, S step, F fit, H controls.
+                Click drops food · Shift+Click spawns cell · Alt+Click inspects · Drag pans · Scroll zooms · Keys: Space pause, S step, F frame, M sound, H controls.
               </p>
 
               <details class="legend-card">

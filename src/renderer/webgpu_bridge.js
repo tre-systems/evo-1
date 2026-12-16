@@ -342,6 +342,7 @@ export async function createWebGpuRenderer(canvasId, shaderSource) {
   renderer.resourceUniform = createUniform(device, pipeline);
   renderer.agentUniform = createUniform(device, pipeline);
   renderer.wakeUniform = createUniform(device, wakePipeline);
+  renderer.pulseUniform = createUniform(device, pipeline);
   renderer.selectionUniform = createUniform(device, pipeline);
   return renderer;
 }
@@ -352,6 +353,8 @@ export function renderWebGpu(
   agentCount,
   resources,
   resourceCount,
+  pulses,
+  pulseCount,
   selection,
   hasSelection,
   worldWidth,
@@ -396,6 +399,7 @@ export function renderWebGpu(
   writeUniform(renderer.resourceUniform, 0);
   writeUniform(renderer.agentUniform, 1);
   writeUniform(renderer.wakeUniform, 3, Math.min(Math.max(trailPersistence, 0), 0.95));
+  writeUniform(renderer.pulseUniform, 5);
   if (hasSelection) {
     writeUniform(renderer.selectionUniform, 4);
     device.queue.writeBuffer(renderer.selectionBuffer, 0, selection);
@@ -403,11 +407,15 @@ export function renderWebGpu(
 
   const resourceBuffer = ensureInstanceBuffer(renderer, "resourceBuffer", resourceCount);
   const agentBuffer = ensureInstanceBuffer(renderer, "agentBuffer", agentCount);
+  const pulseBuffer = ensureInstanceBuffer(renderer, "pulseBuffer", pulseCount);
   if (resourceCount > 0) {
     device.queue.writeBuffer(resourceBuffer, 0, resources);
   }
   if (agentCount > 0) {
     device.queue.writeBuffer(agentBuffer, 0, agents);
+  }
+  if (pulseCount > 0) {
+    device.queue.writeBuffer(pulseBuffer, 0, pulses);
   }
 
   const encoder = device.createCommandEncoder({ label: "evo-1 frame" });
@@ -483,6 +491,11 @@ export function renderWebGpu(
     pass.setBindGroup(0, renderer.agentUniform.bindGroup);
     pass.setVertexBuffer(0, agentBuffer);
     pass.draw(6, agentCount);
+  }
+  if (pulseCount > 0) {
+    pass.setBindGroup(0, renderer.pulseUniform.bindGroup);
+    pass.setVertexBuffer(0, pulseBuffer);
+    pass.draw(6, pulseCount);
   }
   if (hasSelection) {
     pass.setBindGroup(0, renderer.selectionUniform.bindGroup);

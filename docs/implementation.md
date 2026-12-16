@@ -27,9 +27,9 @@ The diagrams show the same model visually:
 | [src/ecs/components.rs](../src/ecs/components.rs) | Data-only components, marker tags (`AgentTag`, `ResourceTag`), `Resource` lifecycle, and `FrameEvent`. |
 | [src/ecs/spatial.rs](../src/ecs/spatial.rs) | `SpatialGrid` used for nearby-entity lookups. |
 | [src/ecs/motion.rs](../src/ecs/motion.rs) | `MotionSettings` normalization and steering response curve. |
-| [src/ecs/perception.rs](../src/ecs/perception.rs) | Agent perception, threat/prey/mate/food target scoring, and personal-space avoidance. |
-| [src/ecs/movement.rs](../src/ecs/movement.rs) | Single-agent orchestration, steering integration, toroidal wrapping, energy cost, and spawn fade. |
-| [src/ecs/interactions.rs](../src/ecs/interactions.rs) | Resource consumption, predation resolution, death cleanup, and depleted-resource removal. |
+| [src/ecs/perception.rs](../src/ecs/perception.rs) | Agent perception, threat/prey/mate/food scoring, personal-space avoidance, and `pack_mentality` kin schooling. |
+| [src/ecs/movement.rs](../src/ecs/movement.rs) | Single-agent orchestration, steering integration, soft edge repulsion, energy cost, and spawn fade. |
+| [src/ecs/interactions.rs](../src/ecs/interactions.rs) | Resource consumption, predation resolution, death cleanup, biomass decomposition, and depleted-resource removal. |
 | [src/ecs/reproduction.rs](../src/ecs/reproduction.rs) | Mate eligibility, spatial pairing, offspring inheritance, and parent cooldown updates. |
 | [src/genes.rs](../src/genes.rs) | Re-export of canonical `Genes` plus seeded gene generation and bounded inheritance/mutation. |
 | [src/agent.rs](../src/agent.rs) | Read-only agent snapshot DTO exposed to renderers and external callers. |

@@ -2,6 +2,7 @@ import init, {
   createEvoOneSimulation,
   ParallelProcessor,
 } from "../pkg/evo_1.js";
+import { EcologySoundscape } from "./audio.js";
 
 const SCENARIOS = {
   balanced: {
@@ -48,6 +49,9 @@ const SCENARIOS = {
 
 const MAX_HISTORY_SAMPLES = 160;
 const WORLD_FIT_PADDING = 0.985;
+const WORLD_COVER_OVERSCAN = 1.01;
+
+const soundscape = new EcologySoundscape();
 
 const state = {
   simulation: null,
@@ -60,6 +64,7 @@ const state = {
   tempoMultiplier: 1,
   stepAccumulator: 0,
   camera: { zoom: 1, panX: 0, panY: 0 },
+  fillScreen: true,
   pointer: { active: false, moved: false, startX: 0, startY: 0, lastX: 0, lastY: 0 },
   tool: "feed",
   renderingMode: "-",
@@ -81,6 +86,9 @@ const dom = {
   fitViewBtn: document.getElementById("fitViewBtn"),
   zoomInBtn: document.getElementById("zoomInBtn"),
   zoomOutBtn: document.getElementById("zoomOutBtn"),
+  soundToggleBtn: document.getElementById("soundToggleBtn"),
+  soundVolume: document.getElementById("soundVolume"),
+  soundVolumeValue: document.getElementById("soundVolumeValue"),
   scenarioSelect: document.getElementById("scenarioSelect"),
   rerollSeedBtn: document.getElementById("rerollSeedBtn"),
   seedDisplay: document.getElementById("seedDisplay"),
@@ -171,6 +179,7 @@ function syncAllSliders() {
   syncRangeProgress(dom.trailPersistence, dom.trailPersistenceValue, (v) =>
     v === 0 ? "Off" : `${v}%`,
   );
+  syncRangeProgress(dom.soundVolume, dom.soundVolumeValue, (v) => `${v}%`);
   syncRangeProgress(dom.simTempo, dom.simTempoValue, (v) => `${(v / 100).toFixed(2)}×`);
   syncRangeProgress(dom.motionSmoothness, dom.motionSmoothnessValue, (v) => `${v}%`);
   syncRangeProgress(dom.motionSpeed, dom.motionSpeedValue, (v) => `${v}%`);
@@ -183,6 +192,7 @@ function applyTrailControl() {
   syncRangeProgress(dom.trailPersistence, dom.trailPersistenceValue, (v) =>
     v === 0 ? "Off" : `${v}%`,
   );
+  syncRangeProgress(dom.soundVolume, dom.soundVolumeValue, (v) => `${v}%`);
   if (!state.simulation) return;
   state.simulation.set_trail_persistence(Number(dom.trailPersistence.value) / 100);
   if (!state.isRunning) {
@@ -225,6 +235,38 @@ function syncCamera() {
   if (!state.isRunning) {
     state.simulation.render_only();
   }
+}
+
+function syncFramingButton() {
+  dom.fitViewBtn.textContent = state.fillScreen ? "Fit World" : "Fill Screen";
+  dom.fitViewBtn.setAttribute(
+    "aria-label",
+    state.fillScreen ? "Fit entire bounded world in view" : "Fill viewport edge-to-edge",
+  );
+}
+
+function setFillScreen(fill) {
+  state.fillScreen = Boolean(fill);
+  state.camera = { zoom: 1, panX: 0, panY: 0 };
+  syncFramingButton();
+  if (!state.simulation) return;
+  state.simulation.set_fill_screen(state.fillScreen);
+  syncCamera();
+}
+
+function toggleFraming() {
+  setFillScreen(!state.fillScreen);
+}
+
+function syncSoundUi() {
+  const on = soundscape.enabled;
+  dom.soundToggleBtn.textContent = on ? "Sound: On" : "Sound: Off";
+  dom.soundToggleBtn.setAttribute("aria-pressed", String(on));
+}
+
+function applySoundVolume() {
+  syncRangeProgress(dom.soundVolume, dom.soundVolumeValue, (v) => `${v}%`);
+  soundscape.setVolume(Number(dom.soundVolume.value) / 100);
 }
 
 function resetCamera() {
@@ -419,6 +461,7 @@ function updateStats(stats) {
   setText("simStep", count(stats.step));
 
   recordHistorySample(stats);
+  soundscape.updateFromStats(stats);
   if (document.body.dataset.panel === "open") {
     refreshInspector();
   }
@@ -485,6 +528,7 @@ function animate(now) {
 function startSimulation() {
   if (!state.simulation || state.isRunning) return;
   updateRunningUi(true);
+  soundscape.setPaused(false);
   state.lastStepTime = performance.now();
   state.stepAccumulator = 0;
   refreshBanner();
@@ -494,6 +538,7 @@ function startSimulation() {
 function pauseSimulation() {
   if (!state.simulation || !state.isRunning) return;
   updateRunningUi(false);
+  soundscape.setPaused(true);
   refreshBanner();
 }
 
@@ -511,6 +556,7 @@ function applyScenario(key, customSeed = undefined) {
   const seed = customSeed === undefined ? preset.seed : customSeed;
   state.history = [];
   state.lastSampleStep = -1;
+  soundscape.resetTracking();
   state.simulation.reset_with_scenario(
     preset.agents,
     preset.resources,
@@ -600,12 +646,12 @@ function setupCanvasInteractions() {
 
     const rect = dom.canvas.getBoundingClientRect();
     const dpr = dom.canvas.width / Math.max(rect.width, 1);
-    const fitScale =
-      Math.min(
-        dom.canvas.width / state.simulation.get_world_width(),
-        dom.canvas.height / state.simulation.get_world_height(),
-      ) * WORLD_FIT_PADDING;
-    const effectiveScale = Math.max(fitScale * state.camera.zoom, 0.01);
+    const scaleX = dom.canvas.width / state.simulation.get_world_width();
+    const scaleY = dom.canvas.height / state.simulation.get_world_height();
+    const baseScale = state.fillScreen
+      ? Math.max(scaleX, scaleY) * WORLD_COVER_OVERSCAN
+      : Math.min(scaleX, scaleY) * WORLD_FIT_PADDING;
+    const effectiveScale = Math.max(baseScale * state.camera.zoom, 0.01);
     const dx = ((e.clientX - state.pointer.lastX) * dpr) / effectiveScale;
     const dy = ((e.clientY - state.pointer.lastY) * dpr) / effectiveScale;
 
@@ -681,9 +727,15 @@ function setupControls() {
   });
 
   dom.trailPersistence.addEventListener("input", applyTrailControl);
-  dom.fitViewBtn.addEventListener("click", resetCamera);
+  dom.fitViewBtn.addEventListener("click", toggleFraming);
   dom.zoomInBtn.addEventListener("click", () => zoomBy(1.25));
   dom.zoomOutBtn.addEventListener("click", () => zoomBy(0.8));
+  dom.soundToggleBtn.addEventListener("click", async () => {
+    await soundscape.toggle();
+    syncSoundUi();
+  });
+  dom.soundVolume.addEventListener("input", applySoundVolume);
+  document.addEventListener("visibilitychange", () => soundscape.applyGain());
 
   for (const input of document.querySelectorAll('input[name="canvasTool"]')) {
     input.addEventListener("change", (e) => {
@@ -716,7 +768,9 @@ function setupControls() {
     } else if (e.key === "h" || e.key === "H") {
       setPanelOpen(document.body.dataset.panel !== "open", true);
     } else if (e.key === "f" || e.key === "F") {
-      resetCamera();
+      toggleFraming();
+    } else if (e.key === "m" || e.key === "M") {
+      void soundscape.toggle().then(syncSoundUi);
     } else if (e.key === "Escape") {
       if (document.body.dataset.panel === "open") {
         setPanelOpen(false, true);
@@ -810,6 +864,10 @@ async function main() {
     applyEcologyControls();
     applyTempoControl();
     applyTrailControl();
+    applySoundVolume();
+    syncFramingButton();
+    syncSoundUi();
+    state.simulation.set_fill_screen(state.fillScreen);
     state.simulation.set_color_mode(Number(dom.colorModeSelect.value));
 
     state.renderingMode = state.simulation.get_rendering_mode();

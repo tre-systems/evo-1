@@ -1,6 +1,6 @@
 use crate::render_data::{
-    pack_agent_instances, pack_resource_instances, pack_selection_instance, ColorLens,
-    SelectionMarker, ViewportTransform,
+    pack_agent_instances, pack_pulse_instances, pack_resource_instances, pack_selection_instance,
+    ColorLens, SelectionMarker, ViewportTransform,
 };
 use crate::simulation::Simulation;
 use js_sys::Float32Array;
@@ -25,6 +25,8 @@ extern "C" {
         agent_count: u32,
         resources: &Float32Array,
         resource_count: u32,
+        pulses: &Float32Array,
+        pulse_count: u32,
         selection: &Float32Array,
         has_selection: bool,
         world_width: f32,
@@ -43,6 +45,7 @@ pub struct WebGpuBackend {
     renderer: JsValue,
     agent_buffer: Vec<f32>,
     resource_buffer: Vec<f32>,
+    pulse_buffer: Vec<f32>,
     selection_buffer: Vec<f32>,
 }
 
@@ -57,6 +60,7 @@ impl WebGpuBackend {
             renderer,
             agent_buffer: Vec::new(),
             resource_buffer: Vec::new(),
+            pulse_buffer: Vec::new(),
             selection_buffer: vec![0.0; crate::render_data::INSTANCE_FLOATS],
         })
     }
@@ -74,9 +78,11 @@ impl WebGpuBackend {
     ) {
         let agents = simulation.get_agents();
         let resources = simulation.get_resources();
+        let pulses = simulation.get_visual_pulses();
 
         pack_agent_instances(&agents, &mut self.agent_buffer);
         pack_resource_instances(&resources, &mut self.resource_buffer);
+        pack_pulse_instances(pulses, &mut self.pulse_buffer);
         let has_selection = if let Some(marker) = selection {
             pack_selection_instance(marker, &mut self.selection_buffer);
             true
@@ -86,6 +92,7 @@ impl WebGpuBackend {
 
         let agents_array = unsafe { Float32Array::view(&self.agent_buffer) };
         let resources_array = unsafe { Float32Array::view(&self.resource_buffer) };
+        let pulses_array = unsafe { Float32Array::view(&self.pulse_buffer) };
         let selection_array = unsafe { Float32Array::view(&self.selection_buffer) };
 
         if let Err(error) = render_webgpu(
@@ -94,6 +101,8 @@ impl WebGpuBackend {
             agents.len() as u32,
             &resources_array,
             resources.len() as u32,
+            &pulses_array,
+            pulses.len() as u32,
             &selection_array,
             has_selection,
             viewport.world_width,

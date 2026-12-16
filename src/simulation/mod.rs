@@ -1,7 +1,7 @@
 use crate::agent::{Agent, InspectedAgent};
 use crate::ecs::{
     Age, AgentState, AgentTag, EcsWorld, Energy, Genes, MotionSettings, Position, ResourceTag,
-    Velocity,
+    Velocity, VisualPulse,
 };
 use crate::resource::Resource;
 use rayon::prelude::*;
@@ -180,6 +180,7 @@ impl Simulation {
         self.time += delta_time;
         self.step += 1;
         self.ecs_world.begin_frame();
+        self.ecs_world.advance_environment(delta_time);
 
         self.ecs_world.update_spatial_grid();
 
@@ -383,6 +384,10 @@ impl Simulation {
 
     pub fn inspect_agent(&self, id: u64) -> Option<InspectedAgent> {
         self.ecs_world.inspect_agent(id)
+    }
+
+    pub fn get_visual_pulses(&self) -> &[VisualPulse] {
+        &self.ecs_world.visual_pulses
     }
 
     pub fn get_resources(&self) -> Vec<Resource> {

@@ -15,6 +15,19 @@ pub use motion::MotionSettings;
 pub use perception::PREDATOR_TRAIT_THRESHOLD;
 pub use spatial::SpatialGrid;
 
+/// Short-lived world-space ripple triggered by births, predation strikes, and nutrient blooms.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VisualPulse {
+    pub x: f32,
+    pub y: f32,
+    pub hue: f32,
+    /// `0` = birth bloom, `1` = predation strike, `2` = nutrient bloom.
+    pub kind: u8,
+    pub age: f32,
+    pub max_age: f32,
+    pub radius: f32,
+}
+
 /// Owns the `hecs::World`, spatial index, lifecycle counters, and seeded RNG.
 pub struct EcsWorld {
     pub world: World,
@@ -23,6 +36,7 @@ pub struct EcsWorld {
     pub max_agents: usize,
     pub max_resources: usize,
     pub target_agents: usize,
+    pub target_resources: usize,
     pub spatial_grid: SpatialGrid,
     pub consumption_events_this_frame: usize,
     pub total_consumption_events: usize,
@@ -33,9 +47,11 @@ pub struct EcsWorld {
     pub total_death_events: usize,
     pub total_kill_events: usize,
     pub frame_events: Vec<FrameEvent>,
+    pub visual_pulses: Vec<VisualPulse>,
     pub(crate) rng: StdRng,
     seed: Option<u64>,
     effective_seed: u64,
+    oasis_phase: f64,
 }
 
 impl EcsWorld {
@@ -82,6 +98,7 @@ impl EcsWorld {
             max_agents,
             max_resources,
             target_agents: initial_agents.min(max_agents),
+            target_resources: initial_resources.min(max_resources),
             spatial_grid,
             consumption_events_this_frame: 0,
             total_consumption_events: 0,
@@ -92,9 +109,11 @@ impl EcsWorld {
             total_death_events: 0,
             total_kill_events: 0,
             frame_events: Vec::new(),
+            visual_pulses: Vec::new(),
             rng,
             seed,
             effective_seed,
+            oasis_phase: 0.0,
         };
 
         ecs_world.spawn_initial_population(
@@ -123,6 +142,7 @@ impl EcsWorld {
     pub fn update(&mut self) {
         let delta_time = 10.0 / 60.0;
         self.begin_frame();
+        self.advance_environment(delta_time);
 
         self.update_spatial_grid();
         self.update_resources(delta_time);
@@ -132,6 +152,39 @@ impl EcsWorld {
         self.handle_death();
         self.handle_reproduction();
         self.handle_resource_depletion();
+    }
+
+    pub fn advance_environment(&mut self, delta_time: f64) {
+        self.oasis_phase += delta_time;
+        let dt_f32 = (delta_time * 0.1).max(0.008) as f32;
+        self.visual_pulses.retain_mut(|pulse| {
+            pulse.age += dt_f32;
+            pulse.age < pulse.max_age
+        });
+    }
+
+    pub fn push_visual_pulse(
+        &mut self,
+        x: f64,
+        y: f64,
+        hue: f64,
+        kind: u8,
+        max_age: f32,
+        radius: f32,
+    ) {
+        const MAX_PULSES: usize = 128;
+        if self.visual_pulses.len() >= MAX_PULSES {
+            self.visual_pulses.remove(0);
+        }
+        self.visual_pulses.push(VisualPulse {
+            x: x as f32,
+            y: y as f32,
+            hue: hue as f32,
+            kind,
+            age: 0.0,
+            max_age: max_age.max(0.1),
+            radius: radius.max(6.0),
+        });
     }
 
     pub fn begin_frame(&mut self) {
@@ -326,9 +379,37 @@ impl EcsWorld {
         ))
     }
 
+    fn drifting_oasis_center(&self, index: usize) -> (f64, f64) {
+        let seed_offset = ((self.effective_seed.wrapping_mul(2_654_435_761) >> 12) as f64) * 0.001;
+        let idx = index as f64;
+        let t = self.oasis_phase * (0.011 + idx * 0.0035) + seed_offset + idx * 2.094_395;
+        let cx = self.canvas_width * (0.5 + 0.30 * (t * 0.85).cos() + 0.08 * (t * 1.9).sin());
+        let cy = self.canvas_height * (0.5 + 0.30 * (t * 1.15).sin() + 0.08 * (t * 1.6).cos());
+        (cx, cy)
+    }
+
     pub fn spawn_resource(&mut self) {
-        let x = self.rng.random_range(0.0..self.canvas_width);
-        let y = self.rng.random_range(0.0..self.canvas_height);
+        let margin = (self.canvas_width.min(self.canvas_height) * 0.05).clamp(8.0, 32.0);
+        let max_x = (self.canvas_width - margin).max(margin);
+        let max_y = (self.canvas_height - margin).max(margin);
+
+        // 75% of new nutrients cluster around slowly drifting fertile oases; 25% scatter openly.
+        let (x, y) = if self.rng.random::<f64>() < 0.75 {
+            let oasis_idx = self.rng.random_range(0..3);
+            let (ox, oy) = self.drifting_oasis_center(oasis_idx);
+            let spread = (self.canvas_width.min(self.canvas_height) * 0.16).clamp(24.0, 140.0);
+            let angle = self.rng.random_range(0.0..std::f64::consts::TAU);
+            let radial = (self.rng.random::<f64>() + self.rng.random::<f64>()) * 0.5 * spread;
+            (
+                (ox + angle.cos() * radial).clamp(margin, max_x),
+                (oy + angle.sin() * radial).clamp(margin, max_y),
+            )
+        } else {
+            (
+                self.rng.random_range(margin..=max_x),
+                self.rng.random_range(margin..=max_y),
+            )
+        };
 
         let initial_energy = self.rng.random_range(40.0..90.0);
         let max_energy = self.rng.random_range(70.0..120.0);
@@ -351,6 +432,39 @@ impl EcsWorld {
             Size { value: 3.0 },
             ResourceTag,
         ));
+    }
+
+    /// Recycles a fallen organism's biomass into a local nutrient bloom within target capacity.
+    pub(crate) fn spawn_decomposed_resource(&mut self, x: f64, y: f64, energy: f64) {
+        let cap = self.target_resources.min(self.max_resources);
+        if cap == 0 || self.get_resource_count() >= cap {
+            return;
+        }
+        let (clamped_x, clamped_y) = self.clamp_position(x, y);
+        let initial_energy = energy.clamp(22.0, 68.0);
+        let max_energy = (initial_energy * 1.45).clamp(55.0, 110.0);
+        self.world.spawn((
+            Position {
+                x: clamped_x,
+                y: clamped_y,
+            },
+            Resource {
+                energy: initial_energy,
+                max_energy,
+                size: 3.8,
+                growth_rate: 0.25,
+                regeneration_rate: 0.14,
+                age: 0.0,
+                target_energy: max_energy,
+                is_spawning: false,
+                spawn_fade: 1.0,
+                is_depleting: false,
+                deplete_fade: 0.0,
+            },
+            Size { value: 3.8 },
+            ResourceTag,
+        ));
+        self.push_visual_pulse(clamped_x, clamped_y, 136.0, 2, 0.55, 18.0);
     }
 
     fn spawn_initial_population(&mut self, initial_agents: usize, initial_resources: usize) {
@@ -431,6 +545,7 @@ impl EcsWorld {
                 Size { value: 4.0 },
                 ResourceTag,
             ));
+            self.push_visual_pulse(clamped_x, clamped_y, 138.0, 2, 0.65, 22.0);
         }
     }
 
@@ -455,6 +570,7 @@ impl EcsWorld {
         self.seed = seed;
         self.effective_seed = effective_seed;
         self.target_agents = initial_agents.min(self.max_agents);
+        self.target_resources = initial_resources.min(self.max_resources);
         self.consumption_events_this_frame = 0;
         self.total_consumption_events = 0;
         self.birth_events_this_frame = 0;
@@ -464,6 +580,8 @@ impl EcsWorld {
         self.total_death_events = 0;
         self.total_kill_events = 0;
         self.frame_events.clear();
+        self.visual_pulses.clear();
+        self.oasis_phase = 0.0;
         self.spawn_initial_population(
             initial_agents.min(self.max_agents),
             initial_resources.min(self.max_resources),
@@ -778,5 +896,25 @@ mod tests {
 
         world.world.despawn(near).expect("despawn near");
         assert!(world.inspect_agent(picked).is_none());
+    }
+
+    #[test]
+    fn death_decomposition_recycles_nutrients_and_emits_decaying_visual_pulses() {
+        let mut world =
+            EcsWorld::new_with_population_and_seed(200.0, 200.0, 10, 10, 0, 0, Some(41));
+        world.target_resources = 5;
+        let starving = world.spawn_agent(80.0, 90.0, test_helpers::baseline_genes(), 0);
+        test_helpers::set_energy_and_age(&mut world, starving, 0.0, 10.0);
+
+        world.handle_death();
+        assert_eq!(world.get_agent_count(), 0);
+        assert_eq!(world.get_resource_count(), 1);
+        assert_eq!(world.visual_pulses.len(), 1);
+        assert_eq!(world.visual_pulses[0].kind, 2);
+
+        for _ in 0..40 {
+            world.advance_environment(1.0);
+        }
+        assert!(world.visual_pulses.is_empty());
     }
 }

@@ -26,6 +26,10 @@ const appJs = await check("/js/app.js", 200);
 assert.match(appJs.headers.get("content-type") ?? "", /javascript/);
 await appJs.body?.cancel();
 
+const audioJs = await check("/js/audio.js", 200);
+assert.match(audioJs.headers.get("content-type") ?? "", /javascript/);
+await audioJs.body?.cancel();
+
 const favicon = await check("/favicon.svg", 200);
 assert.match(favicon.headers.get("content-type") ?? "", /svg/);
 await favicon.body?.cancel();

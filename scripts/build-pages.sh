@@ -17,8 +17,10 @@ sed \
   "${ROOT_DIR}/index.html" > "${DIST_DIR}/index.html"
 
 sed \
-  "s#\.\./pkg/evo_1\.js#../pkg/evo_1.js?v=${BUILD_VERSION}#g" \
+  -e "s#\.\./pkg/evo_1\.js#../pkg/evo_1.js?v=${BUILD_VERSION}#g" \
+  -e "s#\./audio\.js#./audio.js?v=${BUILD_VERSION}#g" \
   "${ROOT_DIR}/js/app.js" > "${DIST_DIR}/js/app.js"
+cp "${ROOT_DIR}/js/audio.js" "${DIST_DIR}/js/audio.js"
 
 cp "${ROOT_DIR}/styles/app.css" "${DIST_DIR}/styles/app.css"
 node "${ROOT_DIR}/scripts/write-sentry-config.mjs" evo-1 "${DIST_DIR}/sentry-config.js" "${BUILD_VERSION}"

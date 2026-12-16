@@ -289,20 +289,32 @@ impl WebGlBackend {
             );
         }
 
+        for pulse in simulation.get_visual_pulses() {
+            let progress = (pulse.age / pulse.max_age.max(0.05)).clamp(0.0, 1.0);
+            let fade = (1.0 - progress) * (1.0 - progress);
+            let radius = pulse.radius * (0.4 + progress * 1.1);
+            let color = match pulse.kind {
+                1 => (1.0, 0.40, 0.22),
+                2 => (0.42, 0.96, 0.62),
+                _ => hsl_to_rgb(pulse.hue, 80.0, 72.0),
+            };
+            self.draw_ring(pulse.x, pulse.y, radius, color, fade * 0.65);
+        }
+
         if let Some(marker) = selection {
-            self.draw_selection_ring(marker, time);
+            let pulse = 1.0 + 0.08 * (time * 4.2).sin();
+            let radius = (marker.radius * 2.2).max(15.0) * pulse;
+            self.draw_ring(marker.x, marker.y, radius, (0.35, 0.88, 0.96), 0.88);
         }
     }
 
-    fn draw_selection_ring(&self, marker: SelectionMarker, time: f32) {
+    fn draw_ring(&self, cx: f32, cy: f32, radius: f32, color: (f32, f32, f32), alpha: f32) {
         let gl = &self.gl;
-        let pulse = 1.0 + 0.08 * (time * 4.2).sin();
-        let radius = (marker.radius * 2.2).max(15.0) * pulse;
         let mut ring = Vec::with_capacity((CIRCLE_SEGMENTS as usize) * 2);
         for i in 0..CIRCLE_SEGMENTS {
             let angle = (i as f32) * std::f32::consts::TAU / (CIRCLE_SEGMENTS as f32);
-            ring.push(marker.x + angle.cos() * radius);
-            ring.push(marker.y + angle.sin() * radius);
+            ring.push(cx + angle.cos() * radius);
+            ring.push(cy + angle.sin() * radius);
         }
 
         if let Some(loc) = &self.u_mode {
@@ -343,10 +355,10 @@ impl WebGlBackend {
             0,
         );
         if let Some(loc) = &self.u_color {
-            gl.uniform3f(Some(loc), 0.35, 0.88, 0.96);
+            gl.uniform3f(Some(loc), color.0, color.1, color.2);
         }
         if let Some(loc) = &self.u_alpha {
-            gl.uniform1f(Some(loc), 0.88);
+            gl.uniform1f(Some(loc), alpha);
         }
         gl.draw_arrays(WebGlRenderingContext::LINE_LOOP, 0, CIRCLE_SEGMENTS);
     }

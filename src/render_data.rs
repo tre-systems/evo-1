@@ -1,5 +1,5 @@
 use crate::agent::{Agent, AgentState};
-use crate::ecs::PREDATOR_TRAIT_THRESHOLD;
+use crate::ecs::{VisualPulse, PREDATOR_TRAIT_THRESHOLD};
 use crate::resource::Resource;
 
 /// Packed `f32` stride per instance uploaded to the GPU renderer.
@@ -91,14 +91,36 @@ impl ViewportTransform {
         canvas_height: f32,
         camera: RenderCamera,
     ) -> Self {
+        Self::with_framing(
+            world_width,
+            world_height,
+            canvas_width,
+            canvas_height,
+            camera,
+            false,
+        )
+    }
+
+    pub fn with_framing(
+        world_width: f32,
+        world_height: f32,
+        canvas_width: f32,
+        canvas_height: f32,
+        camera: RenderCamera,
+        cover_viewport: bool,
+    ) -> Self {
         let safe_world_w = world_width.max(1.0);
         let safe_world_h = world_height.max(1.0);
         let safe_canvas_w = canvas_width.max(1.0);
         let safe_canvas_h = canvas_height.max(1.0);
         let camera = camera.clamped();
 
-        let fit_scale = (safe_canvas_w / safe_world_w).min(safe_canvas_h / safe_world_h) * 0.985;
-        let scale = (fit_scale * camera.zoom).max(0.01);
+        let base_scale = if cover_viewport {
+            (safe_canvas_w / safe_world_w).max(safe_canvas_h / safe_world_h) * 1.01
+        } else {
+            (safe_canvas_w / safe_world_w).min(safe_canvas_h / safe_world_h) * 0.985
+        };
+        let scale = (base_scale * camera.zoom).max(0.01);
 
         Self {
             world_width: safe_world_w,
@@ -270,6 +292,34 @@ pub fn pack_selection_instance(marker: SelectionMarker, out: &mut Vec<f32>) {
     ]);
 }
 
+/// Packs active world-space event pulses into `INSTANCE_FLOATS` (`16`) `f32` values each.
+pub fn pack_pulse_instances(pulses: &[VisualPulse], out: &mut Vec<f32>) {
+    out.clear();
+    out.reserve(pulses.len() * INSTANCE_FLOATS);
+    for pulse in pulses {
+        let progress = (pulse.age / pulse.max_age.max(0.05)).clamp(0.0, 1.0);
+        let current_radius = pulse.radius * (0.35 + progress * 1.15);
+        out.extend_from_slice(&[
+            pulse.x,
+            pulse.y,
+            1.0,
+            0.0,
+            current_radius,
+            pulse.hue,
+            progress,
+            pulse.kind as f32,
+            1.0 - progress,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        ]);
+    }
+}
+
 /// Packs resource snapshot records into `INSTANCE_FLOATS` (`16`) `f32` values per nutrient node.
 pub fn pack_resource_instances(resources: &[Resource], out: &mut Vec<f32>) {
     out.clear();
@@ -335,6 +385,19 @@ mod tests {
         let (right_x, _) = mobile.world_to_canvas(1000.0, 400.0);
         assert!(left_x >= 0.0);
         assert!(right_x <= 390.0);
+
+        let cover = ViewportTransform::with_framing(
+            1000.0,
+            800.0,
+            1280.0,
+            720.0,
+            RenderCamera::default(),
+            true,
+        );
+        let (cov_left, cov_top) = cover.world_to_canvas(0.0, 0.0);
+        let (cov_right, cov_bottom) = cover.world_to_canvas(1000.0, 800.0);
+        assert!(cov_left <= 0.0 && cov_right >= 1280.0);
+        assert!(cov_top <= 0.0 && cov_bottom >= 720.0);
     }
 
     #[test]

@@ -195,6 +195,12 @@ fn apply_predation_kills(ecs_world: &mut EcsWorld, to_kill: Vec<(Entity, Entity)
             continue;
         }
 
+        let kill_pos = ecs_world
+            .world
+            .get::<&Position>(prey_entity)
+            .ok()
+            .map(|p| (p.x, p.y));
+
         if let Ok(mut death_anim) = ecs_world.world.get::<&mut DeathAnimation>(prey_entity) {
             death_anim.is_dying = true;
             death_anim.reason = DeathReason::KilledByPredator;
@@ -215,15 +221,18 @@ fn apply_predation_kills(ecs_world: &mut EcsWorld, to_kill: Vec<(Entity, Entity)
             predator: predator_entity,
             prey: prey_entity,
         });
+        if let Some((kx, ky)) = kill_pos {
+            ecs_world.push_visual_pulse(kx, ky, 14.0, 1, 0.55, 24.0);
+        }
     }
 }
 
 pub(crate) fn handle_death(ecs_world: &mut EcsWorld) {
     let mut to_despawn = Vec::new();
 
-    for (entity, energy, age, death_animation) in ecs_world
+    for (entity, pos, energy, age, genes, death_animation) in ecs_world
         .world
-        .query::<(Entity, &Energy, &Age, &DeathAnimation)>()
+        .query::<(Entity, &Position, &Energy, &Age, &Genes, &DeathAnimation)>()
         .with::<&AgentTag>()
         .iter()
     {
@@ -238,11 +247,15 @@ pub(crate) fn handle_death(ecs_world: &mut EcsWorld) {
         };
 
         if let Some(reason) = reason {
-            to_despawn.push((entity, reason));
+            let recycled_energy = match reason {
+                DeathReason::KilledByPredator => 24.0 + genes.size * 10.0,
+                _ => 28.0 + genes.size * 16.0,
+            };
+            to_despawn.push((entity, reason, pos.x, pos.y, recycled_energy));
         }
     }
 
-    for (entity, reason) in to_despawn {
+    for (entity, reason, x, y, recycled_energy) in to_despawn {
         ecs_world.world.despawn(entity).ok();
         ecs_world.death_events_this_frame += 1;
         ecs_world.total_death_events += 1;
@@ -250,6 +263,7 @@ pub(crate) fn handle_death(ecs_world: &mut EcsWorld) {
             agent: entity,
             reason,
         });
+        ecs_world.spawn_decomposed_resource(x, y, recycled_energy);
     }
 }
 

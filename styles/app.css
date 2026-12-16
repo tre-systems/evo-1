@@ -244,6 +244,21 @@ body[data-panel="closed"] .control-panel {
   gap: 8px;
 }
 
+.audio-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.audio-volume-wrap {
+  min-width: 0;
+}
+
 button {
   min-block-size: var(--target-size);
   min-inline-size: var(--target-size);

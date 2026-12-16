@@ -21,6 +21,7 @@ pub struct WebRenderer {
     detail: String,
     start_time: f64,
     camera: RenderCamera,
+    cover_viewport: bool,
     color_lens: ColorLens,
     trail_persistence: f32,
     clear_trails_next: bool,
@@ -41,6 +42,7 @@ impl WebRenderer {
                     detail: "Hardware WebGPU instanced pipeline".to_string(),
                     start_time: 0.0,
                     camera: RenderCamera::default(),
+                    cover_viewport: true,
                     color_lens: ColorLens::Lineage,
                     trail_persistence: 0.86,
                     clear_trails_next: true,
@@ -91,6 +93,7 @@ impl WebRenderer {
                     detail,
                     start_time: 0.0,
                     camera: RenderCamera::default(),
+                    cover_viewport: true,
                     color_lens: ColorLens::Lineage,
                     trail_persistence: 0.86,
                     clear_trails_next: true,
@@ -114,6 +117,7 @@ impl WebRenderer {
                     detail,
                     start_time: 0.0,
                     camera: RenderCamera::default(),
+                    cover_viewport: true,
                     color_lens: ColorLens::Lineage,
                     trail_persistence: 0.86,
                     clear_trails_next: true,
@@ -129,6 +133,17 @@ impl WebRenderer {
 
     pub fn camera(&self) -> RenderCamera {
         self.camera
+    }
+
+    pub fn set_cover_viewport(&mut self, cover: bool) {
+        if self.cover_viewport != cover {
+            self.cover_viewport = cover;
+            self.clear_trails_next = true;
+        }
+    }
+
+    pub fn cover_viewport(&self) -> bool {
+        self.cover_viewport
     }
 
     pub fn set_color_mode(&mut self, mode: u32) {
@@ -168,12 +183,13 @@ impl WebRenderer {
         let time = (current_time - self.start_time) as f32;
 
         let config = simulation.get_config();
-        let viewport = ViewportTransform::new(
+        let viewport = ViewportTransform::with_framing(
             config.width as f32,
             config.height as f32,
             self.canvas.width() as f32,
             self.canvas.height() as f32,
             self.camera,
+            self.cover_viewport,
         );
 
         let selection = self.selected_agent.and_then(|id| {

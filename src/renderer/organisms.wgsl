@@ -2,7 +2,7 @@ struct Uniforms {
   worldSize: vec2<f32>,
   canvasSize: vec2<f32>,
   camera: vec4<f32>, // x = scale, y = centerWorldX, z = centerWorldY, w = time
-  params: vec4<f32>, // x = kind (0=resource, 1=agent, 2=field, 3=wake, 4=selection), y = colorMode, z = trailGain, w = 0
+  params: vec4<f32>, // x = kind (0=resource, 1=agent, 2=field, 3=wake, 4=selection, 5=pulse), y = colorMode, z = trailGain, w = 0
 };
 
 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
@@ -136,7 +136,7 @@ fn vs_main(
     return out;
   }
 
-  // Inspected organism selection ring
+  // Inspected organism selection ring & world-space event pulses
   if (kind > 3.5) {
     let position = center + local * size;
     var out: VertexOut;
@@ -247,6 +247,29 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
       + vec3<f32>(0.07, 0.24, 0.34) * (gridLine * 0.085)
       + vec3<f32>(0.24, 0.72, 0.84) * (borderLine * 0.30);
     return vec4<f32>(color, 1.0);
+  }
+
+  // World-space ecological event pulses (0=birth, 1=predation strike, 2=nutrient bloom)
+  if (in.kind > 4.5) {
+    let dist = length(in.local);
+    if (dist > 1.0) {
+      discard;
+    }
+    let progress = in.energy;
+    let fade = in.traits.x;
+    let ringCenter = mix(0.28, 0.88, progress);
+    let ring = smoothstep(0.18, 0.0, abs(dist - ringCenter));
+    let flash = (1.0 - smoothstep(0.0, 0.48, dist)) * pow(max(0.0, 1.0 - progress), 2.2);
+
+    var pulseColor = mix(hslToRgb(in.hue, 0.80, 0.72), vec3<f32>(1.00, 0.86, 0.48), 0.42);
+    if (in.state > 1.5) {
+      pulseColor = vec3<f32>(0.42, 0.96, 0.62); // nutrient bloom
+    } else if (in.state > 0.5) {
+      pulseColor = mix(vec3<f32>(1.00, 0.34, 0.20), vec3<f32>(1.00, 0.76, 0.34), flash); // predation strike
+    }
+
+    let alpha = (ring * 0.56 + flash * 0.48) * fade * fade;
+    return vec4<f32>(pulseColor, min(alpha, 0.84));
   }
 
   // Inspected organism selection ring

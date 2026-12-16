@@ -109,6 +109,13 @@ async function checkDesktop(browser) {
   const stepped = await page.evaluate(() => Number(document.getElementById("simStep")?.textContent));
   assert.equal(stepped, pausedStep + 1, "Step +1 should advance exactly one tick");
 
+  // Test framing toggle (Fill Screen <-> Fit World)
+  assert.equal(await page.textContent("#fitViewBtn"), "Fit World");
+  await page.click("#fitViewBtn");
+  assert.equal(await page.textContent("#fitViewBtn"), "Fill Screen");
+  await page.click("#fitViewBtn");
+  assert.equal(await page.textContent("#fitViewBtn"), "Fit World");
+
   // Test scenario preset, URL sync, color lens, and trails slider
   await page.selectOption("#scenarioSelect", "arena");
   assert.equal(await page.textContent("#seedDisplay"), "#101");
