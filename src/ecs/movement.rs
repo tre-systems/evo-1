@@ -1,6 +1,6 @@
 use super::perception::{
     build_decision_context, choose_agent_decision, collect_nearby_percepts, compute_avoidance,
-    compute_flocking, read_self_snapshot, AgentDecision,
+    compute_flocking, evaluate_agent_from_cache, read_self_snapshot, AgentDecision,
 };
 use super::{
     Age, AgentState, AgentStateEnum, EcsWorld, Energy, Genes, MotionSettings, Position,
@@ -8,6 +8,85 @@ use super::{
 };
 use hecs::{Entity, World};
 use rand::Rng;
+use rayon::prelude::*;
+
+pub(crate) fn update_all_agents_batched(
+    ecs_world: &mut EcsWorld,
+    delta_time: f64,
+    canvas_width: f64,
+    canvas_height: f64,
+    motion_settings: MotionSettings,
+    use_parallel: bool,
+) {
+    let motion_settings = motion_settings.normalized();
+    let count = ecs_world.cached_agents.len();
+    if count == 0 {
+        return;
+    }
+
+    let decisions: Vec<super::perception::EvaluatedAgent> = if use_parallel && count >= 128 {
+        let agents = &ecs_world.cached_agents;
+        let resources = &ecs_world.cached_resources;
+        let agent_grid = &ecs_world.agent_index_grid;
+        let resource_grid = &ecs_world.resource_index_grid;
+        (0..count)
+            .into_par_iter()
+            .map(|idx| {
+                evaluate_agent_from_cache(
+                    idx,
+                    agents,
+                    resources,
+                    agent_grid,
+                    resource_grid,
+                    canvas_width,
+                    canvas_height,
+                )
+            })
+            .collect()
+    } else {
+        let agents = &ecs_world.cached_agents;
+        let resources = &ecs_world.cached_resources;
+        let agent_grid = &ecs_world.agent_index_grid;
+        let resource_grid = &ecs_world.resource_index_grid;
+        (0..count)
+            .map(|idx| {
+                evaluate_agent_from_cache(
+                    idx,
+                    agents,
+                    resources,
+                    agent_grid,
+                    resource_grid,
+                    canvas_width,
+                    canvas_height,
+                )
+            })
+            .collect()
+    };
+
+    let wander_prob = motion_settings.wander_probability();
+    for (idx, (decision, avoidance, flocking)) in decisions.into_iter().enumerate() {
+        let cached = ecs_world.cached_agents[idx];
+        let random_turn = ecs_world.rng.random::<f64>() < wander_prob;
+        let random_turn_angle = ecs_world.rng.random_range(0.0..2.0 * std::f64::consts::PI);
+        let fallback_angle = ecs_world.rng.random_range(0.0..2.0 * std::f64::consts::PI);
+
+        apply_agent_step(
+            &mut ecs_world.world,
+            cached.entity,
+            delta_time,
+            canvas_width,
+            canvas_height,
+            motion_settings,
+            decision,
+            avoidance,
+            flocking,
+            random_turn,
+            random_turn_angle,
+            fallback_angle,
+            cached.speed,
+        );
+    }
+}
 
 pub(crate) fn update_single_agent(
     ecs_world: &mut EcsWorld,

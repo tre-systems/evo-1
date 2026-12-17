@@ -1,7 +1,6 @@
 use crate::agent::{Agent, InspectedAgent};
 use crate::ecs::{
-    Age, AgentState, AgentTag, EcsWorld, Energy, Genes, MotionSettings, Position, ResourceTag,
-    Velocity, VisualPulse,
+    AgentTag, EcsWorld, Energy, Genes, MotionSettings, ResourceTag, Velocity, VisualPulse,
 };
 use crate::resource::Resource;
 use rayon::prelude::*;
@@ -182,16 +181,19 @@ impl Simulation {
         self.ecs_world.begin_frame();
         self.ecs_world.advance_environment(delta_time);
 
-        self.ecs_world.update_spatial_grid();
-
         if self.runtime_capabilities.parallel_resources {
             self.update_resources_parallel(delta_time);
         } else {
             self.update_resources_sequential(delta_time);
         }
 
+        self.ecs_world.rebuild_tick_caches();
         self.ecs_world.handle_consumption();
-        self.update_agents_spatial(delta_time);
+        self.ecs_world.update_all_agents_batched(
+            delta_time,
+            self.config.motion,
+            self.runtime_capabilities.parallel_resources,
+        );
         self.ecs_world.handle_death();
         self.ecs_world
             .handle_reproduction_with_scale(self.config.ecology.reproduction_scale);
@@ -242,35 +244,6 @@ impl Simulation {
             .query_mut::<&mut crate::ecs::Resource>()
         {
             resource.update_with_growth_scale(delta_time, resource_growth_scale);
-        }
-    }
-
-    fn update_agents_spatial(&mut self, delta_time: f64) {
-        let mut agent_entities: Vec<_> = self
-            .ecs_world
-            .world
-            .query::<hecs::Entity>()
-            .with::<(
-                &Position,
-                &Velocity,
-                &Energy,
-                &Age,
-                &AgentState,
-                &Genes,
-                &AgentTag,
-            )>()
-            .iter()
-            .collect();
-        agent_entities.sort_by_key(|entity| entity.to_bits().get());
-
-        for entity in agent_entities {
-            self.ecs_world.update_single_agent_optimized_with_motion(
-                entity,
-                delta_time,
-                self.config.width,
-                self.config.height,
-                self.config.motion,
-            );
         }
     }
 
@@ -388,6 +361,11 @@ impl Simulation {
 
     pub fn get_visual_pulses(&self) -> &[VisualPulse] {
         &self.ecs_world.visual_pulses
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn ecs_world(&self) -> &EcsWorld {
+        &self.ecs_world
     }
 
     /// Computes normalized ecological audio features for the generative soundscape:

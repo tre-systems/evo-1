@@ -1,11 +1,48 @@
 use super::{
-    Age, AgentState, AgentStateEnum, AgentTag, EcsWorld, Energy, Genes, Position, Resource,
-    ResourceTag, SpatialGrid, Velocity,
+    Age, AgentState, AgentStateEnum, AgentTag, EcsWorld, Energy, Genes, IndexGrid, Position,
+    Resource, ResourceTag, SpatialGrid, Velocity,
 };
 use hecs::{Entity, World};
 
 pub const PREDATOR_TRAIT_THRESHOLD: f64 = 0.5;
-const ATTACK_DRIVE_THRESHOLD: f64 = 0.55;
+pub(crate) const ATTACK_DRIVE_THRESHOLD: f64 = 0.55;
+
+/// Flat cache-hot per-tick agent snapshot used by zero-allocation batch perception.
+#[derive(Clone, Copy)]
+pub(crate) struct CachedAgent {
+    pub(crate) entity: Entity,
+    pub(crate) entity_bits: u64,
+    pub(crate) x: f64,
+    pub(crate) y: f64,
+    pub(crate) dx: f64,
+    pub(crate) dy: f64,
+    pub(crate) energy_current: f64,
+    pub(crate) energy_ratio: f64,
+    pub(crate) sense_range: f64,
+    pub(crate) personal_space: f64,
+    pub(crate) speed: f64,
+    pub(crate) size: f64,
+    pub(crate) color_hue: f64,
+    pub(crate) aggression: f64,
+    pub(crate) is_predator: f64,
+    pub(crate) hunting_speed: f64,
+    pub(crate) attack_power: f64,
+    pub(crate) stealth: f64,
+    pub(crate) pack_mentality: f64,
+    pub(crate) stamina: f64,
+    pub(crate) predator_drive: f64,
+    pub(crate) combat_strength: f64,
+    pub(crate) can_reproduce: bool,
+}
+
+/// Flat cache-hot per-tick resource snapshot used by zero-allocation batch perception.
+#[derive(Clone, Copy)]
+pub(crate) struct CachedResource {
+    pub(crate) entity: Entity,
+    pub(crate) x: f64,
+    pub(crate) y: f64,
+    pub(crate) energy: f64,
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct NearbyResource {
@@ -607,6 +644,301 @@ pub(crate) fn compute_flocking(
     let fx = (align_x * inv * 0.72 + cohere_x * inv * 0.28) * pack_weight;
     let fy = (align_y * inv * 0.72 + cohere_y * inv * 0.28) * pack_weight;
     (fx, fy)
+}
+
+pub(crate) type EvaluatedAgent = (AgentDecision, (f64, f64), (f64, f64));
+
+/// Zero-allocation single-pass perception, target selection, avoidance, and kin schooling
+/// operating purely over flat per-tick caches and index grids (safe for Rayon parallelism).
+pub(crate) fn evaluate_agent_from_cache(
+    self_idx: usize,
+    agents: &[CachedAgent],
+    resources: &[CachedResource],
+    agent_grid: &IndexGrid,
+    resource_grid: &IndexGrid,
+    canvas_width: f64,
+    canvas_height: f64,
+) -> EvaluatedAgent {
+    let me = &agents[self_idx];
+    let sense_range = me.sense_range;
+    let sense_sq = sense_range * sense_range;
+    let inv_sense = if sense_range > 0.0 {
+        1.0 / sense_range
+    } else {
+        0.0
+    };
+    let consumption_radius = me.size * 5.0 + 4.0;
+    let fighting_radius = me.size * 6.0 + me.attack_power * 5.0 + 4.0;
+    let can_attack = (me.predator_drive >= ATTACK_DRIVE_THRESHOLD && me.energy_ratio > 0.25)
+        || (me.aggression > 0.72 && me.energy_ratio > 0.45);
+    let wants_mate = me.can_reproduce && me.energy_ratio > 0.68;
+    let low_energy_risk = if me.energy_ratio < 0.45 { 0.5 } else { 0.0 };
+
+    let pack_weight = me.pack_mentality.clamp(0.0, 1.0);
+    let do_flock = pack_weight >= 0.08;
+    let own_predator_guild = me.is_predator >= PREDATOR_TRAIT_THRESHOLD;
+    let flock_radius = (sense_range * 0.72).max(me.personal_space * 2.5);
+    let flock_sq = flock_radius * flock_radius;
+    let inv_flock = 1.0 / flock_radius;
+    let personal_space = me.personal_space;
+    let personal_sq = personal_space * personal_space;
+    let cohere_min = personal_space * 1.45;
+
+    let mut best_threat: Option<(usize, f64, f64)> = None; // (idx, score, dist)
+    let mut best_prey: Option<(usize, f64, f64)> = None;
+    let mut best_mate: Option<(usize, f64)> = None;
+
+    let mut avoid_dx = 0.0;
+    let mut avoid_dy = 0.0;
+    let mut align_x = 0.0;
+    let mut align_y = 0.0;
+    let mut cohere_x = 0.0;
+    let mut cohere_y = 0.0;
+    let mut flock_total = 0.0;
+
+    agent_grid.for_each_nearby(me.x, me.y, sense_range, |idx_u32| {
+        let idx = idx_u32 as usize;
+        if idx == self_idx {
+            return;
+        }
+        let other = &agents[idx];
+        let dx = me.x - other.x;
+        let dy = me.y - other.y;
+        let dist_sq = dx * dx + dy * dy;
+        if dist_sq > sense_sq {
+            return;
+        }
+        let distance = dist_sq.sqrt();
+        let proximity = (1.0 - distance * inv_sense).clamp(0.0, 1.0);
+
+        // 1. Threat evaluation
+        let strength_gap = other.combat_strength - me.combat_strength;
+        let predator_pressure = other.predator_drive - me.predator_drive * 0.6 - me.stealth * 0.15;
+        let aggression_pressure = other.aggression - me.aggression * 0.6;
+        let threat_score = strength_gap.max(0.0) * 0.9
+            + predator_pressure.max(0.0) * 1.4
+            + aggression_pressure.max(0.0) * 0.35
+            + proximity * 0.8
+            + low_energy_risk;
+        if best_threat.is_none_or(|(_, s, _)| threat_score > s) {
+            best_threat = Some((idx, threat_score, distance));
+        }
+
+        // 2. Prey evaluation
+        if can_attack {
+            let advantage = me.combat_strength + me.predator_drive
+                - other.combat_strength
+                - other.stealth * 0.35;
+            let weaker_prey_bonus = (1.0 - other.energy_ratio).clamp(0.0, 1.0) * 0.35;
+            let prey_value = (other.energy_current / 100.0).min(1.0) * 0.45;
+            let predator_mismatch = (me.predator_drive - other.predator_drive).max(-0.5);
+            let prey_score = advantage * 0.75
+                + predator_mismatch * 0.55
+                + (me.aggression - 0.45) * 0.45
+                + proximity * 0.7
+                + prey_value
+                + weaker_prey_bonus
+                - other.hunting_speed * 0.05;
+            if best_prey.is_none_or(|(_, s, _)| prey_score > s) {
+                best_prey = Some((idx, prey_score, distance));
+            }
+        }
+
+        // 3. Mate evaluation
+        if wants_mate && other.can_reproduce {
+            let mate_score = proximity * 0.7 + other.energy_ratio * 0.3;
+            if best_mate.is_none_or(|(_, s)| mate_score > s) {
+                best_mate = Some((idx, mate_score));
+            }
+        }
+
+        // 4. Personal-space avoidance
+        if distance > 0.0 && dist_sq < personal_sq {
+            let strength = (personal_space - distance) / personal_space;
+            let inv_d = 1.0 / distance;
+            avoid_dx += dx * inv_d * strength;
+            avoid_dy += dy * inv_d * strength;
+        }
+
+        // 5. Kin schooling (pack_mentality)
+        if do_flock && distance > 0.0 && dist_sq <= flock_sq {
+            let other_predator_guild = other.is_predator >= PREDATOR_TRAIT_THRESHOLD;
+            if other_predator_guild == own_predator_guild {
+                let hue_diff = circular_hue_distance(me.color_hue, other.color_hue);
+                if hue_diff <= 54.0 {
+                    let kin_affinity =
+                        (1.0 - hue_diff / 54.0) * (0.45 + 0.55 * other.pack_mentality);
+                    let dist_weight = (1.0 - distance * inv_flock).clamp(0.0, 1.0);
+                    let w = kin_affinity * (0.35 + 0.65 * dist_weight);
+                    if w > 0.0 {
+                        let spd = (other.dx * other.dx + other.dy * other.dy).sqrt();
+                        if spd > 1e-4 {
+                            align_x += (other.dx / spd) * w;
+                            align_y += (other.dy / spd) * w;
+                        }
+                        if distance > cohere_min {
+                            let inv_d = 1.0 / distance;
+                            cohere_x += (-dx * inv_d) * w;
+                            cohere_y += (-dy * inv_d) * w;
+                        }
+                        flock_total += w;
+                    }
+                }
+            }
+        }
+    });
+
+    let flocking = if flock_total > 1e-6 {
+        let inv = 1.0 / flock_total;
+        (
+            (align_x * inv * 0.72 + cohere_x * inv * 0.28) * pack_weight,
+            (align_y * inv * 0.72 + cohere_y * inv * 0.28) * pack_weight,
+        )
+    } else {
+        (0.0, 0.0)
+    };
+
+    // Priority 1: Flee stronger threat
+    if let Some((threat_idx, score, dist)) = best_threat {
+        let threat = &agents[threat_idx];
+        let immediate_danger =
+            dist < personal_space * 1.8 || threat.combat_strength > me.combat_strength + 0.5;
+        if score > 1.0 && (immediate_danger || me.energy_ratio < 0.75) {
+            let context = DecisionContext {
+                sense_range,
+                consumption_radius,
+                fighting_radius,
+                can_reproduce: me.can_reproduce,
+                own_energy_ratio: me.energy_ratio,
+                own_predator_drive: me.predator_drive,
+                own_combat_strength: me.combat_strength,
+                own_aggression: me.aggression,
+                own_hunting_speed: me.hunting_speed,
+                own_stamina: me.stamina,
+                own_stealth: me.stealth,
+                personal_space,
+                pos_x: me.x,
+                pos_y: me.y,
+                canvas_width,
+                canvas_height,
+            };
+            let fake_threat = NearbyAgent {
+                x: threat.x,
+                y: threat.y,
+                dx: threat.dx,
+                dy: threat.dy,
+                distance: dist,
+                energy_current: threat.energy_current,
+                energy_max: 1.0,
+                age: 0.0,
+                last_reproduction: 0.0,
+                reproduction_threshold: 0.0,
+                size: threat.size,
+                color_hue: threat.color_hue,
+                aggression: threat.aggression,
+                is_predator: threat.is_predator,
+                hunting_speed: threat.hunting_speed,
+                attack_power: threat.attack_power,
+                defense: 0.0,
+                stealth: threat.stealth,
+                pack_mentality: threat.pack_mentality,
+                stamina: threat.stamina,
+            };
+            return (
+                build_flee_decision(fake_threat, context),
+                (avoid_dx, avoid_dy),
+                flocking,
+            );
+        }
+    }
+
+    // Priority 2: Hunt/fight weaker prey
+    if let Some((prey_idx, score, dist)) = best_prey {
+        if score > 0.55 {
+            let prey = &agents[prey_idx];
+            return (
+                AgentDecision {
+                    state: if dist <= fighting_radius {
+                        AgentStateEnum::Fighting
+                    } else {
+                        AgentStateEnum::Hunting
+                    },
+                    target: Some((prey.x, prey.y)),
+                    speed_multiplier: me.hunting_speed.max(1.0),
+                },
+                (avoid_dx, avoid_dy),
+                flocking,
+            );
+        }
+    }
+
+    // Priority 3: Seek eligible mate
+    if let Some((mate_idx, score)) = best_mate {
+        if score > 0.25 {
+            let mate = &agents[mate_idx];
+            return (
+                AgentDecision {
+                    state: AgentStateEnum::Reproducing,
+                    target: Some((mate.x, mate.y)),
+                    speed_multiplier: 0.9,
+                },
+                (avoid_dx, avoid_dy),
+                flocking,
+            );
+        }
+    }
+
+    // Priority 4: Forage best nearby resource (only scanned if Priorities 1-3 did not trigger!)
+    let hunger_bonus = (1.0 - me.energy_ratio).clamp(0.0, 1.0) * 0.7;
+    let mut best_res: Option<(usize, f64, f64)> = None;
+    resource_grid.for_each_nearby(me.x, me.y, sense_range, |res_idx_u32| {
+        let res_idx = res_idx_u32 as usize;
+        let res = &resources[res_idx];
+        let dx = me.x - res.x;
+        let dy = me.y - res.y;
+        let dist_sq = dx * dx + dy * dy;
+        if dist_sq > sense_sq {
+            return;
+        }
+        let dist = dist_sq.sqrt();
+        let distance_factor = (1.0 - dist * inv_sense).clamp(0.0, 1.0);
+        let score = res.energy / (dist + 8.0) + distance_factor * 0.4 + hunger_bonus;
+        if best_res.is_none_or(|(_, s, _)| score > s) {
+            best_res = Some((res_idx, score, dist));
+        }
+    });
+
+    if let Some((res_idx, _, dist)) = best_res {
+        let res = &resources[res_idx];
+        return (
+            AgentDecision {
+                state: if dist <= consumption_radius * 1.5 {
+                    AgentStateEnum::Feeding
+                } else {
+                    AgentStateEnum::Hunting
+                },
+                target: Some((res.x, res.y)),
+                speed_multiplier: if dist <= consumption_radius {
+                    0.45
+                } else {
+                    1.0
+                },
+            },
+            (avoid_dx, avoid_dy),
+            flocking,
+        );
+    }
+
+    // Priority 5: Open-water wandering
+    (
+        AgentDecision {
+            state: AgentStateEnum::Seeking,
+            target: None,
+            speed_multiplier: 1.0,
+        },
+        (avoid_dx, avoid_dy),
+        flocking,
+    )
 }
 
 #[cfg(test)]

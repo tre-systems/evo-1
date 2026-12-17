@@ -124,7 +124,7 @@ export class EcologySoundscape {
 
       const saturator = ctx.createWaveShaper();
       saturator.curve = makeTapeCurve(2.5, 1024);
-      saturator.oversample = "4x";
+      saturator.oversample = "2x";
 
       const brightness = ctx.createBiquadFilter();
       brightness.type = "lowpass";
@@ -163,7 +163,7 @@ export class EcologySoundscape {
       reverbSend.gain.value = 1.0;
       const convolver = ctx.createConvolver();
       convolver.normalize = true;
-      convolver.buffer = makeDeterministicReverbIR(ctx, 5.2, 1.7);
+      convolver.buffer = makeDeterministicReverbIR(ctx, 3.0, 1.35);
       const reverbLp = ctx.createBiquadFilter();
       reverbLp.type = "lowpass";
       reverbLp.frequency.value = 2100;
@@ -210,7 +210,7 @@ export class EcologySoundscape {
 
       const shimmerShaper = ctx.createWaveShaper();
       shimmerShaper.curve = makeOctaveUpCurve(1024);
-      shimmerShaper.oversample = "4x";
+      shimmerShaper.oversample = "2x";
       const shimmerBand = ctx.createBiquadFilter();
       shimmerBand.type = "bandpass";
       shimmerBand.frequency.value = 1850;

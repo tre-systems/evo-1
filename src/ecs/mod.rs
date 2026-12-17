@@ -13,7 +13,7 @@ pub mod spatial;
 pub use components::*;
 pub use motion::MotionSettings;
 pub use perception::PREDATOR_TRAIT_THRESHOLD;
-pub use spatial::SpatialGrid;
+pub use spatial::{IndexGrid, SpatialGrid};
 
 /// Short-lived world-space ripple triggered by births, predation strikes, and nutrient blooms.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -38,6 +38,10 @@ pub struct EcsWorld {
     pub target_agents: usize,
     pub target_resources: usize,
     pub spatial_grid: SpatialGrid,
+    pub(crate) agent_index_grid: IndexGrid,
+    pub(crate) resource_index_grid: IndexGrid,
+    pub(crate) cached_agents: Vec<perception::CachedAgent>,
+    pub(crate) cached_resources: Vec<perception::CachedResource>,
     pub consumption_events_this_frame: usize,
     pub total_consumption_events: usize,
     pub birth_events_this_frame: usize,
@@ -89,6 +93,8 @@ impl EcsWorld {
     ) -> Self {
         let world = World::new();
         let spatial_grid = SpatialGrid::new(canvas_width, canvas_height, 50.0);
+        let agent_index_grid = IndexGrid::new(canvas_width, canvas_height, 50.0);
+        let resource_index_grid = IndexGrid::new(canvas_width, canvas_height, 50.0);
         let (rng, effective_seed) = Self::rng_from_seed(seed);
 
         let mut ecs_world = Self {
@@ -100,6 +106,10 @@ impl EcsWorld {
             target_agents: initial_agents.min(max_agents),
             target_resources: initial_resources.min(max_resources),
             spatial_grid,
+            agent_index_grid,
+            resource_index_grid,
+            cached_agents: Vec::with_capacity(initial_agents.min(max_agents)),
+            cached_resources: Vec::with_capacity(initial_resources.min(max_resources)),
             consumption_events_this_frame: 0,
             total_consumption_events: 0,
             birth_events_this_frame: 0,
@@ -144,14 +154,124 @@ impl EcsWorld {
         self.begin_frame();
         self.advance_environment(delta_time);
 
-        self.update_spatial_grid();
         self.update_resources(delta_time);
+        self.rebuild_tick_caches();
         self.handle_consumption();
-        self.update_spatial_grid();
-        self.update_agents(delta_time);
+        self.update_all_agents_batched(delta_time, MotionSettings::default(), false);
         self.handle_death();
         self.handle_reproduction();
         self.handle_resource_depletion();
+    }
+
+    /// Rebuilds flat cache-hot agent/resource arrays and separate `u32` spatial grids once per tick.
+    pub fn rebuild_tick_caches(&mut self) {
+        self.cached_agents.clear();
+        self.cached_resources.clear();
+        self.agent_index_grid.clear();
+        self.resource_index_grid.clear();
+
+        for (entity, pos, vel, energy, age, state, genes) in self
+            .world
+            .query::<(
+                Entity,
+                &Position,
+                &Velocity,
+                &Energy,
+                &Age,
+                &AgentState,
+                &Genes,
+            )>()
+            .with::<&AgentTag>()
+            .iter()
+        {
+            if energy.current <= 0.0 {
+                continue;
+            }
+            let energy_ratio = if energy.max > 0.0 {
+                energy.current / energy.max
+            } else {
+                0.0
+            };
+            let predator_drive = genes.is_predator.max(genes.aggression * 0.75);
+            let strength = perception::combat_strength(
+                genes.attack_power,
+                genes.defense,
+                genes.size,
+                genes.stamina,
+            );
+            let can_reproduce = Self::is_reproduction_candidate_from_values(
+                energy.current,
+                energy.max,
+                age.value,
+                state.last_reproduction,
+                genes.reproduction_threshold,
+            );
+            self.cached_agents.push(perception::CachedAgent {
+                entity,
+                entity_bits: entity.to_bits().get(),
+                x: pos.x,
+                y: pos.y,
+                dx: vel.dx,
+                dy: vel.dy,
+                energy_current: energy.current,
+                energy_ratio,
+                sense_range: genes.sense_range,
+                personal_space: genes.personal_space,
+                speed: genes.speed,
+                size: genes.size,
+                color_hue: genes.color_hue,
+                aggression: genes.aggression,
+                is_predator: genes.is_predator,
+                hunting_speed: genes.hunting_speed,
+                attack_power: genes.attack_power,
+                stealth: genes.stealth,
+                pack_mentality: genes.pack_mentality,
+                stamina: genes.stamina,
+                predator_drive,
+                combat_strength: strength,
+                can_reproduce,
+            });
+        }
+        // Canonical deterministic order by entity bits
+        self.cached_agents.sort_unstable_by_key(|a| a.entity_bits);
+        for (idx, agent) in self.cached_agents.iter().enumerate() {
+            self.agent_index_grid.add(idx as u32, agent.x, agent.y);
+        }
+
+        for (entity, pos, resource) in self
+            .world
+            .query::<(Entity, &Position, &Resource)>()
+            .with::<&ResourceTag>()
+            .iter()
+        {
+            if !resource.is_available() {
+                continue;
+            }
+            let idx = self.cached_resources.len() as u32;
+            self.cached_resources.push(perception::CachedResource {
+                entity,
+                x: pos.x,
+                y: pos.y,
+                energy: resource.energy,
+            });
+            self.resource_index_grid.add(idx, pos.x, pos.y);
+        }
+    }
+
+    pub fn update_all_agents_batched(
+        &mut self,
+        delta_time: f64,
+        motion_settings: MotionSettings,
+        use_parallel: bool,
+    ) {
+        movement::update_all_agents_batched(
+            self,
+            delta_time,
+            self.canvas_width,
+            self.canvas_height,
+            motion_settings,
+            use_parallel,
+        );
     }
 
     pub fn advance_environment(&mut self, delta_time: f64) {
@@ -239,31 +359,6 @@ impl EcsWorld {
     fn update_resources(&mut self, delta_time: f64) {
         for resource in self.world.query_mut::<&mut Resource>() {
             resource.update(delta_time);
-        }
-    }
-
-    fn update_agents(&mut self, delta_time: f64) {
-        let canvas_width = self.canvas_width;
-        let canvas_height = self.canvas_height;
-
-        let mut agent_entities: Vec<_> = self
-            .world
-            .query::<Entity>()
-            .with::<(
-                &Position,
-                &Velocity,
-                &Energy,
-                &Age,
-                &AgentState,
-                &Genes,
-                &AgentTag,
-            )>()
-            .iter()
-            .collect();
-        agent_entities.sort_by_key(|entity| entity.to_bits().get());
-
-        for entity in agent_entities {
-            self.update_single_agent_optimized(entity, delta_time, canvas_width, canvas_height);
         }
     }
 

@@ -1,4 +1,4 @@
-use super::perception::{combat_strength, PREDATOR_TRAIT_THRESHOLD};
+use super::perception::PREDATOR_TRAIT_THRESHOLD;
 use super::{
     Age, AgentState, AgentTag, DeathAnimation, DeathReason, EcsWorld, Energy, FrameEvent, Genes,
     Position, Resource, ResourceTag,
@@ -9,6 +9,9 @@ use std::collections::HashSet;
 const ATTACK_DRIVE_THRESHOLD: f64 = 0.55;
 
 pub(crate) fn handle_consumption(ecs_world: &mut EcsWorld) {
+    if ecs_world.cached_agents.is_empty() && ecs_world.get_agent_count() > 0 {
+        ecs_world.rebuild_tick_caches();
+    }
     let consumed_resources = collect_resource_consumptions(ecs_world);
     apply_resource_consumptions(ecs_world, consumed_resources);
 
@@ -18,47 +21,24 @@ pub(crate) fn handle_consumption(ecs_world: &mut EcsWorld) {
 
 fn collect_resource_consumptions(ecs_world: &EcsWorld) -> Vec<(Entity, Entity, f64)> {
     let mut consumed_resources = Vec::new();
+    let resources = &ecs_world.cached_resources;
+    let resource_grid = &ecs_world.resource_index_grid;
 
-    for (agent_entity, agent_pos, agent_genes) in ecs_world
-        .world
-        .query::<(Entity, &Position, &Genes)>()
-        .with::<&AgentTag>()
-        .iter()
-    {
-        let consumption_radius = agent_genes.size * 5.0 + 4.0;
-        ecs_world.spatial_grid.for_each_nearby_entity(
-            agent_pos.x,
-            agent_pos.y,
-            consumption_radius,
-            |resource_entity| {
-                let Ok(entity_ref) = ecs_world.world.entity(resource_entity) else {
-                    return;
-                };
-                if !entity_ref.has::<ResourceTag>() {
-                    return;
-                }
-                let (Some(resource_pos), Some(resource)) =
-                    (entity_ref.get::<&Position>(), entity_ref.get::<&Resource>())
-                else {
-                    return;
-                };
-                if !resource.is_available() {
-                    return;
-                }
-
-                let distance = ((agent_pos.x - resource_pos.x).powi(2)
-                    + (agent_pos.y - resource_pos.y).powi(2))
-                .sqrt();
-
-                if distance <= consumption_radius {
-                    consumed_resources.push((
-                        agent_entity,
-                        resource_entity,
-                        agent_genes.energy_efficiency,
-                    ));
-                }
-            },
-        );
+    for agent in &ecs_world.cached_agents {
+        let consumption_radius = agent.size * 5.0 + 4.0;
+        let radius_sq = consumption_radius * consumption_radius;
+        let Ok(genes) = ecs_world.world.get::<&Genes>(agent.entity) else {
+            continue;
+        };
+        let energy_efficiency = genes.energy_efficiency;
+        resource_grid.for_each_nearby(agent.x, agent.y, consumption_radius, |res_idx| {
+            let res = &resources[res_idx as usize];
+            let dx = agent.x - res.x;
+            let dy = agent.y - res.y;
+            if dx * dx + dy * dy <= radius_sq {
+                consumed_resources.push((agent.entity, res.entity, energy_efficiency));
+            }
+        });
     }
 
     consumed_resources
@@ -99,88 +79,52 @@ fn apply_resource_consumptions(
 
 fn collect_predation_kills(ecs_world: &EcsWorld) -> Vec<(Entity, Entity)> {
     let mut to_kill = Vec::new();
-    let mut claimed_prey = HashSet::new();
+    let agents = &ecs_world.cached_agents;
+    let agent_grid = &ecs_world.agent_index_grid;
+    let mut claimed = vec![false; agents.len()];
 
-    for (predator_entity, predator_pos, predator_genes, predator_energy) in ecs_world
-        .world
-        .query::<(Entity, &Position, &Genes, &Energy)>()
-        .with::<&AgentTag>()
-        .iter()
-    {
-        let predator_drive = predator_genes
-            .is_predator
-            .max(predator_genes.aggression * 0.75);
-        if claimed_prey.contains(&predator_entity)
-            || predator_drive < ATTACK_DRIVE_THRESHOLD
-            || predator_energy.current <= 35.0
+    for (pred_idx, predator) in agents.iter().enumerate() {
+        if claimed[pred_idx]
+            || predator.predator_drive < ATTACK_DRIVE_THRESHOLD
+            || predator.energy_current <= 35.0
         {
             continue;
         }
 
-        let predator_strength = combat_strength(
-            predator_genes.attack_power,
-            predator_genes.defense,
-            predator_genes.size,
-            predator_genes.stamina,
-        );
-        let hunting_radius = predator_genes.size * 6.0 + predator_genes.attack_power * 5.0 + 4.0;
-        let mut selected_prey = None;
+        let hunting_radius = predator.size * 6.0 + predator.attack_power * 5.0 + 4.0;
+        let radius_sq = hunting_radius * hunting_radius;
+        let mut selected_prey_idx: Option<usize> = None;
 
-        ecs_world.spatial_grid.for_each_nearby_entity(
-            predator_pos.x,
-            predator_pos.y,
-            hunting_radius,
-            |prey_entity| {
-                if selected_prey.is_some()
-                    || prey_entity == predator_entity
-                    || claimed_prey.contains(&prey_entity)
-                {
-                    return;
-                }
-                let Ok(entity_ref) = ecs_world.world.entity(prey_entity) else {
-                    return;
-                };
-                if !entity_ref.has::<AgentTag>() {
-                    return;
-                }
+        agent_grid.for_each_nearby(predator.x, predator.y, hunting_radius, |prey_idx_u32| {
+            let prey_idx = prey_idx_u32 as usize;
+            if selected_prey_idx.is_some() || prey_idx == pred_idx || claimed[prey_idx] {
+                return;
+            }
+            let prey = &agents[prey_idx];
+            if prey.energy_current <= 0.0 {
+                return;
+            }
+            let dx = predator.x - prey.x;
+            let dy = predator.y - prey.y;
+            if dx * dx + dy * dy > radius_sq {
+                return;
+            }
+            let prey_strength = prey.combat_strength + prey.stealth * 0.35;
+            let matchup_advantage = predator.combat_strength + predator.predator_drive
+                - prey_strength
+                - prey.predator_drive * 0.35;
 
-                let (Some(prey_pos), Some(prey_genes), Some(prey_energy)) = (
-                    entity_ref.get::<&Position>(),
-                    entity_ref.get::<&Genes>(),
-                    entity_ref.get::<&Energy>(),
-                ) else {
-                    return;
-                };
-                if prey_energy.current <= 0.0 {
-                    return;
-                }
+            if (prey.is_predator < PREDATOR_TRAIT_THRESHOLD
+                || predator.predator_drive > prey.predator_drive + 0.15)
+                && matchup_advantage > 0.35
+            {
+                selected_prey_idx = Some(prey_idx);
+            }
+        });
 
-                let distance = ((predator_pos.x - prey_pos.x).powi(2)
-                    + (predator_pos.y - prey_pos.y).powi(2))
-                .sqrt();
-                let prey_strength = combat_strength(
-                    prey_genes.attack_power,
-                    prey_genes.defense,
-                    prey_genes.size,
-                    prey_genes.stamina,
-                ) + prey_genes.stealth * 0.35;
-                let prey_drive = prey_genes.is_predator.max(prey_genes.aggression * 0.75);
-                let matchup_advantage =
-                    predator_strength + predator_drive - prey_strength - prey_drive * 0.35;
-
-                if distance <= hunting_radius
-                    && (prey_genes.is_predator < PREDATOR_TRAIT_THRESHOLD
-                        || predator_drive > prey_drive + 0.15)
-                    && matchup_advantage > 0.35
-                {
-                    selected_prey = Some(prey_entity);
-                }
-            },
-        );
-
-        if let Some(prey_entity) = selected_prey {
-            to_kill.push((predator_entity, prey_entity));
-            claimed_prey.insert(prey_entity);
+        if let Some(prey_idx) = selected_prey_idx {
+            to_kill.push((predator.entity, agents[prey_idx].entity));
+            claimed[prey_idx] = true;
         }
     }
 

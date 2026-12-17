@@ -48,6 +48,7 @@ const SCENARIOS = {
 };
 
 const MAX_HISTORY_SAMPLES = 160;
+const BASE_SIM_HZ = 30;
 const WORLD_FIT_PADDING = 0.985;
 const WORLD_COVER_OVERSCAN = 1.01;
 
@@ -61,6 +62,9 @@ const state = {
   frameCount: 0,
   lastFpsTime: performance.now(),
   lastStepTime: performance.now(),
+  lastStatsUiTime: 0,
+  lastAudioUpdateTime: 0,
+  lastMaxGen: 0,
   tempoMultiplier: 1,
   stepAccumulator: 0,
   camera: { zoom: 1, panX: 0, panY: 0 },
@@ -296,7 +300,7 @@ function zoomBy(factor) {
 
 function resizeCanvas() {
   const rect = dom.canvas.getBoundingClientRect();
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
   const nextWidth = Math.max(1, Math.round(rect.width * dpr));
   const nextHeight = Math.max(1, Math.round(rect.height * dpr));
   if (dom.canvas.width !== nextWidth || dom.canvas.height !== nextHeight) {
@@ -461,7 +465,9 @@ function updateStats(stats) {
   setText("agentCount", count(stats.agent_count));
   setText("resourceCount", count(stats.resource_count));
   setText("totalEnergy", Math.round(count(stats.total_energy)));
-  setText("maxGen", count(stats.max_generation));
+  const maxGen = count(stats.max_generation);
+  state.lastMaxGen = maxGen;
+  setText("maxGen", maxGen);
   setText("totalKills", count(stats.total_kills));
   setText("totalBirths", count(stats.total_birth_events));
   setText("predatorAgents", count(stats.predator_agents));
@@ -526,19 +532,33 @@ function stepOnce() {
 function animate(now) {
   if (!state.simulation || !state.isRunning) return;
 
-  const dt = Math.min((now - state.lastStepTime) / 1000, 0.1);
+  const dt = Math.min((now - state.lastStepTime) / 1000, 0.08);
   state.lastStepTime = now;
-  state.stepAccumulator += dt * 60 * state.tempoMultiplier;
+  state.stepAccumulator += dt * BASE_SIM_HZ * state.tempoMultiplier;
 
-  const steps = Math.min(Math.floor(state.stepAccumulator), 3);
+  const steps = Math.min(Math.floor(state.stepAccumulator), 2);
+  let stepped = false;
   if (steps >= 1) {
     state.stepAccumulator -= steps;
     for (let i = 0; i < steps; i += 1) {
       state.simulation.step_only();
     }
-    updateStats(state.simulation.get_stats());
+    stepped = true;
   }
   state.simulation.render_with_interp(Math.min(Math.max(state.stepAccumulator, 0), 1));
+
+  if (stepped) {
+    const panelOpen = document.body.dataset.panel === "open";
+    const statsInterval = panelOpen ? 90 : 250;
+    if (now - state.lastStatsUiTime >= statsInterval) {
+      state.lastStatsUiTime = now;
+      state.lastAudioUpdateTime = now;
+      updateStats(state.simulation.get_stats());
+    } else if (now - state.lastAudioUpdateTime >= 110) {
+      state.lastAudioUpdateTime = now;
+      soundscape.updateFromFeatures(state.simulation.get_audio_features(), state.lastMaxGen);
+    }
+  }
 
   updateFPS();
   requestAnimationFrame(animate);

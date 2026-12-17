@@ -97,6 +97,109 @@ impl SpatialGrid {
     }
 }
 
+/// Cache-friendly flat 1D spatial hash grid storing compact `u32` slice indices.
+#[derive(Clone, Debug)]
+pub struct IndexGrid {
+    cell_size: f64,
+    inv_cell_size: f64,
+    width: usize,
+    height: usize,
+    cells: Vec<Vec<u32>>,
+}
+
+impl IndexGrid {
+    pub fn new(canvas_width: f64, canvas_height: f64, cell_size: f64) -> Self {
+        let cell_size = if cell_size.is_finite() && cell_size > 0.0 {
+            cell_size
+        } else {
+            50.0
+        };
+        let safe_width = if canvas_width.is_finite() && canvas_width > 0.0 {
+            canvas_width
+        } else {
+            cell_size
+        };
+        let safe_height = if canvas_height.is_finite() && canvas_height > 0.0 {
+            canvas_height
+        } else {
+            cell_size
+        };
+
+        let width = ((safe_width / cell_size).ceil() as usize).max(1);
+        let height = ((safe_height / cell_size).ceil() as usize).max(1);
+        let cells = vec![Vec::new(); width * height];
+
+        Self {
+            cell_size,
+            inv_cell_size: 1.0 / cell_size,
+            width,
+            height,
+            cells,
+        }
+    }
+
+    #[inline]
+    pub fn clear(&mut self) {
+        for cell in &mut self.cells {
+            cell.clear();
+        }
+    }
+
+    #[inline]
+    fn get_cell(&self, x: f64, y: f64) -> (usize, usize) {
+        let gx = if x.is_finite() {
+            ((x * self.inv_cell_size).floor().max(0.0) as usize).min(self.width - 1)
+        } else {
+            0
+        };
+        let gy = if y.is_finite() {
+            ((y * self.inv_cell_size).floor().max(0.0) as usize).min(self.height - 1)
+        } else {
+            0
+        };
+        (gx, gy)
+    }
+
+    #[inline]
+    pub fn add(&mut self, index: u32, x: f64, y: f64) {
+        let (gx, gy) = self.get_cell(x, y);
+        self.cells[gy * self.width + gx].push(index);
+    }
+
+    #[inline]
+    pub fn for_each_nearby<F>(&self, x: f64, y: f64, radius: f64, mut visitor: F)
+    where
+        F: FnMut(u32),
+    {
+        let safe_radius = if radius.is_finite() && radius >= 0.0 {
+            radius
+        } else {
+            0.0
+        };
+        let (cx, cy) = self.get_cell(x, y);
+        let cell_radius = (safe_radius * self.inv_cell_size).ceil() as i32;
+
+        let min_x = (cx as i32 - cell_radius).max(0) as usize;
+        let max_x = ((cx as i32 + cell_radius).min(self.width as i32 - 1)).max(0) as usize;
+        let min_y = (cy as i32 - cell_radius).max(0) as usize;
+        let max_y = ((cy as i32 + cell_radius).min(self.height as i32 - 1)).max(0) as usize;
+
+        for gy in min_y..=max_y {
+            let row_offset = gy * self.width;
+            for gx in min_x..=max_x {
+                for &idx in &self.cells[row_offset + gx] {
+                    visitor(idx);
+                }
+            }
+        }
+    }
+
+    #[inline]
+    pub fn cell_size(&self) -> f64 {
+        self.cell_size
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

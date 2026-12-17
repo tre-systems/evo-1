@@ -1,5 +1,9 @@
 use crate::agent::{Agent, AgentState};
-use crate::ecs::{VisualPulse, PREDATOR_TRAIT_THRESHOLD};
+use crate::ecs::{
+    AgentState as EcsAgentState, AgentStateEnum, AgentTag, DeathAnimation, EcsWorld, Energy, Genes,
+    Position, Resource as EcsResource, ResourceTag, SpawnAnimation, Velocity, VisualPulse,
+    PREDATOR_TRAIT_THRESHOLD,
+};
 use crate::resource::Resource;
 
 /// Packed `f32` stride per instance uploaded to the GPU renderer.
@@ -292,6 +296,111 @@ pub fn pack_selection_instance(marker: SelectionMarker, out: &mut Vec<f32>) {
     ]);
 }
 
+/// Zero-copy packs agents directly from `hecs::World` into GPU instance floats.
+pub fn pack_ecs_agent_instances(ecs_world: &EcsWorld, out: &mut Vec<f32>) -> u32 {
+    out.clear();
+    let mut count = 0u32;
+    for (pos, vel, energy, state, genes, death_anim, spawn_anim) in ecs_world
+        .world
+        .query::<(
+            &Position,
+            &Velocity,
+            &Energy,
+            &EcsAgentState,
+            &Genes,
+            &DeathAnimation,
+            &SpawnAnimation,
+        )>()
+        .with::<&AgentTag>()
+        .iter()
+    {
+        let energy_ratio = if energy.max > 0.0 {
+            (energy.current / energy.max).clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        };
+        let size = (genes.size as f32 * 9.5 * energy_ratio.max(0.22)).max(2.2);
+        let death_fade = if death_anim.is_dying {
+            death_anim.fade.clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        };
+        let speed_norm = ((genes.speed as f32 - 0.1) / 3.1).clamp(0.0, 1.0);
+        let sense_norm = ((genes.sense_range as f32 - 5.0) / 155.0).clamp(0.0, 1.0);
+        let state_code = match state.state {
+            AgentStateEnum::Seeking => 0.0,
+            AgentStateEnum::Hunting => 1.0,
+            AgentStateEnum::Feeding => 2.0,
+            AgentStateEnum::Reproducing => 3.0,
+            AgentStateEnum::Fighting => 4.0,
+            AgentStateEnum::Fleeing => 5.0,
+        };
+
+        out.extend_from_slice(&[
+            pos.x as f32,
+            pos.y as f32,
+            vel.dx as f32,
+            vel.dy as f32,
+            size,
+            genes.color_hue as f32,
+            energy_ratio,
+            state_code,
+            spawn_anim.fade.clamp(0.0, 1.0) as f32,
+            death_fade,
+            genes.aggression.clamp(0.0, 1.0) as f32,
+            genes.stealth.clamp(0.0, 1.0) as f32,
+            genes.is_predator.clamp(0.0, 1.0) as f32,
+            speed_norm,
+            sense_norm,
+            genes.pack_mentality.clamp(0.0, 1.0) as f32,
+        ]);
+        count += 1;
+    }
+    count
+}
+
+/// Zero-copy packs resources directly from `hecs::World` into GPU instance floats.
+pub fn pack_ecs_resource_instances(ecs_world: &EcsWorld, out: &mut Vec<f32>) -> u32 {
+    out.clear();
+    let mut count = 0u32;
+    for (pos, resource) in ecs_world
+        .world
+        .query::<(&Position, &EcsResource)>()
+        .with::<&ResourceTag>()
+        .iter()
+    {
+        let energy_ratio = if resource.max_energy > 0.0 {
+            (resource.energy / resource.max_energy).clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        };
+        let depletion = 1.0 - resource.deplete_fade as f32;
+        let size = (resource.size as f32 * 1.45 * depletion.max(0.2)).max(1.4);
+        let hue = 94.0 + energy_ratio * 44.0;
+
+        out.extend_from_slice(&[
+            pos.x as f32,
+            pos.y as f32,
+            0.0,
+            0.0,
+            size,
+            hue,
+            energy_ratio,
+            0.0,
+            resource.spawn_fade.clamp(0.0, 1.0) as f32,
+            resource.deplete_fade.clamp(0.0, 1.0) as f32,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        ]);
+        count += 1;
+    }
+    count
+}
+
 /// Packs active world-space event pulses into `INSTANCE_FLOATS` (`16`) `f32` values each.
 pub fn pack_pulse_instances(pulses: &[VisualPulse], out: &mut Vec<f32>) {
     out.clear();
@@ -465,5 +574,22 @@ mod tests {
         pack_resource_instances(&resources, &mut out);
         assert_eq!(out.len(), INSTANCE_FLOATS);
         assert_eq!(out[6], 0.5);
+
+        let ecs_world = crate::ecs::EcsWorld::new_with_population_and_seed(
+            200.0,
+            200.0,
+            20,
+            20,
+            5,
+            7,
+            Some(99),
+        );
+        let packed_agents = pack_ecs_agent_instances(&ecs_world, &mut out);
+        assert_eq!(packed_agents, 5);
+        assert_eq!(out.len(), 5 * INSTANCE_FLOATS);
+
+        let packed_resources = pack_ecs_resource_instances(&ecs_world, &mut out);
+        assert_eq!(packed_resources, 7);
+        assert_eq!(out.len(), 7 * INSTANCE_FLOATS);
     }
 }

@@ -163,7 +163,7 @@ fn vs_main(
   if (!isAgent) {
     // Organic plankton bloom quad: shrinks as patch is grazed down
     let resourceBreath = 1.0 + 0.08 * sin(time * 1.45 + seed * 6.28318);
-    let radius = size * (1.25 + energy * 1.15) * resourceBreath;
+    let radius = size * (1.15 + energy * 0.95) * resourceBreath;
     let position = center + local * radius;
     var out: VertexOut;
     out.position = worldToClip(position);
@@ -254,6 +254,10 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 
   // Living bioluminescent plankton nutrient gardens (drawn into HDR scene before organisms)
   if (in.kind < 0.5) {
+    let rawSq = dot(in.local, in.local);
+    if (rawSq > 1.25) {
+      discard;
+    }
     let angle = atan2(in.local.y, in.local.x);
     let t = time * 0.55;
     let wobble =
@@ -281,8 +285,12 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
   }
 
   // Lifelike undulating organisms with species-distinct body plans & HDR bioluminescence
-  let motion = in.motionSeed.x;
+  let rawSq = dot(in.local, in.local);
   let spawn = in.traits.x;
+  if (rawSq > 1.15 && spawn >= 0.98) {
+    discard;
+  }
+  let motion = in.motionSeed.x;
   let death = in.traits.y;
   let aggression = in.traits.z;
   let stealth = in.traits.w;

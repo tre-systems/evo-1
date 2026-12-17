@@ -1,6 +1,6 @@
 use crate::render_data::{
-    pack_agent_instances, pack_pulse_instances, pack_resource_instances, pack_selection_instance,
-    ColorLens, SelectionMarker, ViewportTransform,
+    pack_ecs_agent_instances, pack_ecs_resource_instances, pack_pulse_instances,
+    pack_selection_instance, ColorLens, SelectionMarker, ViewportTransform,
 };
 use crate::simulation::Simulation;
 use js_sys::Float32Array;
@@ -27,6 +27,7 @@ extern "C" {
         resource_count: u32,
         pulses: &Float32Array,
         pulse_count: u32,
+        upload_instances: bool,
         selection: &Float32Array,
         has_selection: bool,
         world_width: f32,
@@ -49,6 +50,11 @@ pub struct WebGpuBackend {
     resource_buffer: Vec<f32>,
     pulse_buffer: Vec<f32>,
     selection_buffer: Vec<f32>,
+    last_step: u64,
+    last_counts: (usize, usize, usize),
+    cached_agent_count: u32,
+    cached_resource_count: u32,
+    cached_pulse_count: u32,
 }
 
 impl WebGpuBackend {
@@ -64,6 +70,11 @@ impl WebGpuBackend {
             resource_buffer: Vec::new(),
             pulse_buffer: Vec::new(),
             selection_buffer: vec![0.0; crate::render_data::INSTANCE_FLOATS],
+            last_step: u64::MAX,
+            last_counts: (usize::MAX, usize::MAX, usize::MAX),
+            cached_agent_count: 0,
+            cached_resource_count: 0,
+            cached_pulse_count: 0,
         })
     }
 
@@ -80,13 +91,27 @@ impl WebGpuBackend {
         clear_trails: bool,
         selection: Option<SelectionMarker>,
     ) {
-        let agents = simulation.get_agents();
-        let resources = simulation.get_resources();
+        let step = simulation.step();
         let pulses = simulation.get_visual_pulses();
+        let current_counts = (
+            simulation.agent_count(),
+            simulation.resource_count(),
+            pulses.len(),
+        );
+        let upload_instances =
+            clear_trails || step != self.last_step || current_counts != self.last_counts;
 
-        pack_agent_instances(&agents, &mut self.agent_buffer);
-        pack_resource_instances(&resources, &mut self.resource_buffer);
-        pack_pulse_instances(pulses, &mut self.pulse_buffer);
+        if upload_instances {
+            let ecs_world = simulation.ecs_world();
+            self.cached_agent_count = pack_ecs_agent_instances(ecs_world, &mut self.agent_buffer);
+            self.cached_resource_count =
+                pack_ecs_resource_instances(ecs_world, &mut self.resource_buffer);
+            pack_pulse_instances(pulses, &mut self.pulse_buffer);
+            self.cached_pulse_count = pulses.len() as u32;
+            self.last_step = step;
+            self.last_counts = current_counts;
+        }
+
         let has_selection = if let Some(marker) = selection {
             pack_selection_instance(marker, &mut self.selection_buffer);
             true
@@ -102,11 +127,12 @@ impl WebGpuBackend {
         if let Err(error) = render_webgpu(
             &self.renderer,
             &agents_array,
-            agents.len() as u32,
+            self.cached_agent_count,
             &resources_array,
-            resources.len() as u32,
+            self.cached_resource_count,
             &pulses_array,
-            pulses.len() as u32,
+            self.cached_pulse_count,
+            upload_instances,
             &selection_array,
             has_selection,
             viewport.world_width,

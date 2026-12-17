@@ -207,8 +207,8 @@ function ensureRenderTargets(renderer, width, height) {
     renderer.bloomTexB.destroy();
   }
 
-  const bw = Math.max(1, Math.floor(width / 2));
-  const bh = Math.max(1, Math.floor(height / 2));
+  const bw = Math.max(1, Math.floor(width / 4));
+  const bh = Math.max(1, Math.floor(height / 4));
   const makeTex = (label, w, h) =>
     renderer.device.createTexture({
       label,
@@ -528,6 +528,8 @@ export async function createWebGpuRenderer(canvasId, shaderSource) {
     rtWidth: 0,
     rtHeight: 0,
     lastCameraKey: "",
+    uniformScratch: new Float32Array(12),
+    postScratch: new Float32Array(12),
   };
   renderer.resourceUniform = createUniform(device, scenePipeline);
   renderer.agentUniform = createUniform(device, scenePipeline);
@@ -544,6 +546,7 @@ export function renderWebGpu(
   resourceCount,
   pulses,
   pulseCount,
+  uploadInstances,
   selection,
   hasSelection,
   worldWidth,
@@ -558,7 +561,7 @@ export function renderWebGpu(
   interpAlpha,
   clearTrails,
 ) {
-  const { canvas, context, device } = renderer;
+  const { canvas, context, device, uniformScratch, postScratch } = renderer;
   const width = canvas.width;
   const height = canvas.height;
   if (width === 0 || height === 0) return;
@@ -573,21 +576,19 @@ export function renderWebGpu(
   const shouldClearHdr = resized || clearTrails || cameraMoved || persistence <= 0.01;
 
   const writeUniform = (slot, kind) => {
-    const data = new Float32Array([
-      worldWidth,
-      worldHeight,
-      width,
-      height,
-      scale,
-      centerWorldX,
-      centerWorldY,
-      time,
-      kind,
-      colorMode,
-      0,
-      interpAlpha,
-    ]);
-    device.queue.writeBuffer(slot.buffer, 0, data);
+    uniformScratch[0] = worldWidth;
+    uniformScratch[1] = worldHeight;
+    uniformScratch[2] = width;
+    uniformScratch[3] = height;
+    uniformScratch[4] = scale;
+    uniformScratch[5] = centerWorldX;
+    uniformScratch[6] = centerWorldY;
+    uniformScratch[7] = time;
+    uniformScratch[8] = kind;
+    uniformScratch[9] = colorMode;
+    uniformScratch[10] = 0;
+    uniformScratch[11] = interpAlpha;
+    device.queue.writeBuffer(slot.buffer, 0, uniformScratch);
   };
 
   writeUniform(renderer.resourceUniform, 0);
@@ -598,28 +599,28 @@ export function renderWebGpu(
     device.queue.writeBuffer(renderer.selectionBuffer, 0, selection);
   }
 
-  const postData = new Float32Array([
-    bloom,
-    persistence,
-    1.15, // filmic exposure
-    1.0,
-    worldWidth,
-    worldHeight,
-    width,
-    height,
-    scale,
-    centerWorldX,
-    centerWorldY,
-    time,
-  ]);
-  device.queue.writeBuffer(renderer.postUniformBuffer, 0, postData);
+  postScratch[0] = bloom;
+  postScratch[1] = persistence;
+  postScratch[2] = 1.15;
+  postScratch[3] = 1.0;
+  postScratch[4] = worldWidth;
+  postScratch[5] = worldHeight;
+  postScratch[6] = width;
+  postScratch[7] = height;
+  postScratch[8] = scale;
+  postScratch[9] = centerWorldX;
+  postScratch[10] = centerWorldY;
+  postScratch[11] = time;
+  device.queue.writeBuffer(renderer.postUniformBuffer, 0, postScratch);
 
   const resourceBuffer = ensureInstanceBuffer(renderer, "resourceBuffer", resourceCount);
   const agentBuffer = ensureInstanceBuffer(renderer, "agentBuffer", agentCount);
   const pulseBuffer = ensureInstanceBuffer(renderer, "pulseBuffer", pulseCount);
-  if (resourceCount > 0) device.queue.writeBuffer(resourceBuffer, 0, resources);
-  if (agentCount > 0) device.queue.writeBuffer(agentBuffer, 0, agents);
-  if (pulseCount > 0) device.queue.writeBuffer(pulseBuffer, 0, pulses);
+  if (uploadInstances) {
+    if (resourceCount > 0) device.queue.writeBuffer(resourceBuffer, 0, resources);
+    if (agentCount > 0) device.queue.writeBuffer(agentBuffer, 0, agents);
+    if (pulseCount > 0) device.queue.writeBuffer(pulseBuffer, 0, pulses);
+  }
 
   const encoder = device.createCommandEncoder({ label: "evo-1 hdr frame" });
 
