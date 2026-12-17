@@ -256,7 +256,7 @@ pub fn pack_agent_instances(agents: &[Agent], out: &mut Vec<f32>) {
             agent.genes.is_predator.clamp(0.0, 1.0) as f32,
             speed_norm,
             sense_norm,
-            0.0,
+            agent.genes.pack_mentality.clamp(0.0, 1.0) as f32,
         ]);
     }
 }

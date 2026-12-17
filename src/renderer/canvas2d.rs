@@ -26,6 +26,7 @@ impl Canvas2dBackend {
         viewport: ViewportTransform,
         color_lens: ColorLens,
         trail_persistence: f32,
+        interp_alpha: f32,
         selection: Option<SelectionMarker>,
     ) {
         let ctx = &self.ctx;
@@ -57,8 +58,9 @@ impl Canvas2dBackend {
         }
 
         let agents = simulation.get_agents();
+        let dt_interp = f64::from(interp_alpha.clamp(0.0, 1.0)) * 0.16667;
         for agent in &agents {
-            self.draw_agent(agent, color_lens, trail_persistence);
+            self.draw_agent(agent, color_lens, trail_persistence, dt_interp, viewport);
         }
 
         for pulse in simulation.get_visual_pulses() {
@@ -141,6 +143,8 @@ impl Canvas2dBackend {
         agent: &crate::agent::Agent,
         color_lens: ColorLens,
         trail_persistence: f32,
+        dt_interp: f64,
+        viewport: ViewportTransform,
     ) {
         let ctx = &self.ctx;
         let energy_ratio = if agent.max_energy > 0.0 {
@@ -159,13 +163,15 @@ impl Canvas2dBackend {
         };
         let is_predator = agent.genes.is_predator >= PREDATOR_TRAIT_THRESHOLD;
         let rx = radius
-            * (1.15
+            * (1.18
                 + agent.genes.aggression.clamp(0.0, 1.0) * 0.4
-                + if is_predator { 0.15 } else { 0.0 });
-        let ry = radius * (0.78 + energy_ratio * 0.22);
+                + if is_predator { 0.18 } else { 0.0 });
+        let ry = radius * (0.74 + energy_ratio * 0.22);
+        let ax = (agent.x + agent.dx * dt_interp).clamp(0.0, f64::from(viewport.world_width));
+        let ay = (agent.y + agent.dy * dt_interp).clamp(0.0, f64::from(viewport.world_height));
 
         ctx.save();
-        let _ = ctx.translate(agent.x, agent.y);
+        let _ = ctx.translate(ax, ay);
         let _ = ctx.rotate(angle);
 
         if trail_persistence > 0.05 && speed > 0.35 {

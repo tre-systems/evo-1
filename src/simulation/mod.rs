@@ -390,6 +390,58 @@ impl Simulation {
         &self.ecs_world.visual_pulses
     }
 
+    /// Computes normalized ecological audio features for the generative soundscape:
+    /// `[agent_count, avg_vitality, predator_share, avg_activity, hue_bin0..hue_bin5, total_births, total_kills]`.
+    pub fn audio_features(&self) -> [f32; 12] {
+        let mut count = 0u32;
+        let mut vitality_sum = 0.0f64;
+        let mut predator_count = 0u32;
+        let mut speed_sum = 0.0f64;
+        let mut hue_bins = [0.0f32; 6];
+
+        for (vel, energy, genes) in self
+            .ecs_world
+            .world
+            .query::<(&Velocity, &Energy, &Genes)>()
+            .with::<&AgentTag>()
+            .iter()
+        {
+            count += 1;
+            if energy.max > 0.0 {
+                vitality_sum += (energy.current / energy.max).clamp(0.0, 1.0);
+            }
+            if genes.is_predator >= crate::ecs::PREDATOR_TRAIT_THRESHOLD {
+                predator_count += 1;
+            }
+            speed_sum += (vel.dx * vel.dx + vel.dy * vel.dy).sqrt();
+            let bin = (((genes.color_hue.rem_euclid(360.0)) / 60.0) as usize).min(5);
+            hue_bins[bin] += 1.0;
+        }
+
+        let inv = if count > 0 { 1.0 / count as f64 } else { 0.0 };
+        if count > 0 {
+            let inv_f32 = 1.0 / count as f32;
+            for bin in &mut hue_bins {
+                *bin *= inv_f32;
+            }
+        }
+
+        [
+            count as f32,
+            (vitality_sum * inv).clamp(0.0, 1.0) as f32,
+            (predator_count as f64 * inv).clamp(0.0, 1.0) as f32,
+            ((speed_sum * inv) / 3.0).clamp(0.0, 1.0) as f32,
+            hue_bins[0],
+            hue_bins[1],
+            hue_bins[2],
+            hue_bins[3],
+            hue_bins[4],
+            hue_bins[5],
+            self.ecs_world.total_birth_events as f32,
+            self.ecs_world.total_kill_events as f32,
+        ]
+    }
+
     pub fn get_resources(&self) -> Vec<Resource> {
         self.ecs_world
             .get_resources()
@@ -550,5 +602,24 @@ mod tests {
             assert!(resource.energy.is_finite());
             assert!(resource.energy >= 0.0 && resource.energy <= resource.max_energy);
         }
+    }
+
+    #[test]
+    fn audio_features_report_normalized_lineage_hue_distribution_and_vitality() {
+        let sim = Simulation::new_with_config(SimulationConfig {
+            initial_agents: 80,
+            initial_resources: 80,
+            max_agents: 120,
+            max_resources: 120,
+            seed: Some(909),
+            ..SimulationConfig::default()
+        });
+        let features = sim.audio_features();
+        assert_eq!(features[0], 80.0);
+        assert!(features[1] > 0.0 && features[1] <= 1.0);
+        assert!((0.0..=1.0).contains(&features[2]));
+        assert!((0.0..=1.0).contains(&features[3]));
+        let hue_sum: f32 = features[4..10].iter().sum();
+        assert!((hue_sum - 1.0).abs() < 1e-4);
     }
 }

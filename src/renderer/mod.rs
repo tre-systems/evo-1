@@ -24,6 +24,7 @@ pub struct WebRenderer {
     cover_viewport: bool,
     color_lens: ColorLens,
     trail_persistence: f32,
+    bloom_strength: f32,
     clear_trails_next: bool,
     selected_agent: Option<u64>,
 }
@@ -39,12 +40,13 @@ impl WebRenderer {
                 Ok(Self {
                     canvas,
                     backend: RendererBackend::WebGpu(backend),
-                    detail: "Hardware WebGPU instanced pipeline".to_string(),
+                    detail: "Hardware WebGPU HDR + bloom pipeline".to_string(),
                     start_time: 0.0,
                     camera: RenderCamera::default(),
                     cover_viewport: true,
                     color_lens: ColorLens::Lineage,
-                    trail_persistence: 0.86,
+                    trail_persistence: 0.88,
+                    bloom_strength: 0.44,
                     clear_trails_next: true,
                     selected_agent: None,
                 })
@@ -95,7 +97,8 @@ impl WebRenderer {
                     camera: RenderCamera::default(),
                     cover_viewport: true,
                     color_lens: ColorLens::Lineage,
-                    trail_persistence: 0.86,
+                    trail_persistence: 0.88,
+                    bloom_strength: 0.44,
                     clear_trails_next: true,
                     selected_agent: None,
                 })
@@ -119,7 +122,8 @@ impl WebRenderer {
                     camera: RenderCamera::default(),
                     cover_viewport: true,
                     color_lens: ColorLens::Lineage,
-                    trail_persistence: 0.86,
+                    trail_persistence: 0.88,
+                    bloom_strength: 0.44,
                     clear_trails_next: true,
                     selected_agent: None,
                 })
@@ -163,6 +167,14 @@ impl WebRenderer {
         self.trail_persistence = next;
     }
 
+    pub fn set_bloom_strength(&mut self, strength: f32) {
+        self.bloom_strength = if strength.is_finite() {
+            strength.clamp(0.0, 1.2)
+        } else {
+            0.44
+        };
+    }
+
     pub fn clear_trails(&mut self) {
         self.clear_trails_next = true;
     }
@@ -176,6 +188,10 @@ impl WebRenderer {
     }
 
     pub fn render(&mut self, simulation: &Simulation) {
+        self.render_with_interp(simulation, 0.0);
+    }
+
+    pub fn render_with_interp(&mut self, simulation: &Simulation, interp_alpha: f32) {
         let current_time = js_sys::Date::now() / 1000.0;
         if self.start_time == 0.0 {
             self.start_time = current_time;
@@ -215,6 +231,8 @@ impl WebRenderer {
                     time,
                     self.color_lens,
                     self.trail_persistence,
+                    self.bloom_strength,
+                    interp_alpha,
                     clear_trails,
                     selection,
                 );
@@ -226,6 +244,7 @@ impl WebRenderer {
                     time,
                     self.color_lens,
                     self.trail_persistence,
+                    interp_alpha,
                     selection,
                 );
             }
@@ -235,6 +254,7 @@ impl WebRenderer {
                     viewport,
                     self.color_lens,
                     self.trail_persistence,
+                    interp_alpha,
                     selection,
                 );
             }

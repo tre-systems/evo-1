@@ -37,6 +37,8 @@ extern "C" {
         time: f32,
         color_mode: f32,
         trail_persistence: f32,
+        bloom_strength: f32,
+        interp_alpha: f32,
         clear_trails: bool,
     ) -> Result<(), JsValue>;
 }
@@ -73,6 +75,8 @@ impl WebGpuBackend {
         time: f32,
         color_lens: ColorLens,
         trail_persistence: f32,
+        bloom_strength: f32,
+        interp_alpha: f32,
         clear_trails: bool,
         selection: Option<SelectionMarker>,
     ) {
@@ -113,6 +117,8 @@ impl WebGpuBackend {
             time,
             color_lens.as_f32(),
             trail_persistence,
+            bloom_strength,
+            interp_alpha,
             clear_trails,
         ) {
             web_sys::console::error_1(&format!("WebGPU render failed: {:?}", error).into());

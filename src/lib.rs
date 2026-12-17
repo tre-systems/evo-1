@@ -54,10 +54,24 @@ impl EvoOneSimulation {
         self.render_only();
     }
 
+    pub fn step_only(&mut self) {
+        self.simulation.update();
+    }
+
     pub fn render_only(&mut self) {
         if let Some(renderer) = &mut self.renderer {
             renderer.render(&self.simulation);
         }
+    }
+
+    pub fn render_with_interp(&mut self, interp_alpha: f32) {
+        if let Some(renderer) = &mut self.renderer {
+            renderer.render_with_interp(&self.simulation, interp_alpha);
+        }
+    }
+
+    pub fn get_audio_features(&self) -> Vec<f32> {
+        self.simulation.audio_features().to_vec()
     }
 
     pub fn get_stats(&self) -> JsValue {
@@ -182,6 +196,12 @@ impl EvoOneSimulation {
     pub fn set_trail_persistence(&mut self, persistence: f32) {
         if let Some(renderer) = &mut self.renderer {
             renderer.set_trail_persistence(persistence);
+        }
+    }
+
+    pub fn set_bloom_strength(&mut self, strength: f32) {
+        if let Some(renderer) = &mut self.renderer {
+            renderer.set_bloom_strength(strength);
         }
     }
 

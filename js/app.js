@@ -96,6 +96,8 @@ const dom = {
   colorModeSelect: document.getElementById("colorModeSelect"),
   trailPersistence: document.getElementById("trailPersistence"),
   trailPersistenceValue: document.getElementById("trailPersistenceValue"),
+  bloomStrength: document.getElementById("bloomStrength"),
+  bloomStrengthValue: document.getElementById("bloomStrengthValue"),
   simTempo: document.getElementById("simTempo"),
   simTempoValue: document.getElementById("simTempoValue"),
   motionSmoothness: document.getElementById("motionSmoothness"),
@@ -179,6 +181,9 @@ function syncAllSliders() {
   syncRangeProgress(dom.trailPersistence, dom.trailPersistenceValue, (v) =>
     v === 0 ? "Off" : `${v}%`,
   );
+  syncRangeProgress(dom.bloomStrength, dom.bloomStrengthValue, (v) =>
+    v === 0 ? "Off" : `${v}%`,
+  );
   syncRangeProgress(dom.soundVolume, dom.soundVolumeValue, (v) => `${v}%`);
   syncRangeProgress(dom.simTempo, dom.simTempoValue, (v) => `${(v / 100).toFixed(2)}×`);
   syncRangeProgress(dom.motionSmoothness, dom.motionSmoothnessValue, (v) => `${v}%`);
@@ -192,9 +197,19 @@ function applyTrailControl() {
   syncRangeProgress(dom.trailPersistence, dom.trailPersistenceValue, (v) =>
     v === 0 ? "Off" : `${v}%`,
   );
-  syncRangeProgress(dom.soundVolume, dom.soundVolumeValue, (v) => `${v}%`);
   if (!state.simulation) return;
   state.simulation.set_trail_persistence(Number(dom.trailPersistence.value) / 100);
+  if (!state.isRunning) {
+    state.simulation.render_only();
+  }
+}
+
+function applyBloomControl() {
+  syncRangeProgress(dom.bloomStrength, dom.bloomStrengthValue, (v) =>
+    v === 0 ? "Off" : `${v}%`,
+  );
+  if (!state.simulation) return;
+  state.simulation.set_bloom_strength(Number(dom.bloomStrength.value) / 100);
   if (!state.isRunning) {
     state.simulation.render_only();
   }
@@ -461,7 +476,12 @@ function updateStats(stats) {
   setText("simStep", count(stats.step));
 
   recordHistorySample(stats);
-  soundscape.updateFromStats(stats);
+  if (state.simulation) {
+    soundscape.updateFromFeatures(
+      state.simulation.get_audio_features(),
+      count(stats.max_generation),
+    );
+  }
   if (document.body.dataset.panel === "open") {
     refreshInspector();
   }
@@ -514,12 +534,11 @@ function animate(now) {
   if (steps >= 1) {
     state.stepAccumulator -= steps;
     for (let i = 0; i < steps; i += 1) {
-      state.simulation.update();
+      state.simulation.step_only();
     }
     updateStats(state.simulation.get_stats());
-  } else {
-    state.simulation.render_only();
   }
+  state.simulation.render_with_interp(Math.min(Math.max(state.stepAccumulator, 0), 1));
 
   updateFPS();
   requestAnimationFrame(animate);
@@ -567,6 +586,7 @@ function applyScenario(key, customSeed = undefined) {
   applyMotionControls();
   applyEcologyControls();
   applyTrailControl();
+  applyBloomControl();
   state.simulation.set_color_mode(Number(dom.colorModeSelect.value));
   resetCamera();
   updateSeedBadge();
@@ -590,6 +610,8 @@ function handleCanvasInteraction(clientX, clientY, toolOverride = null) {
     dom.canvas.width,
     dom.canvas.height,
   );
+  const nx = (clientX - rect.left) / Math.max(rect.width, 1);
+  const ny = (clientY - rect.top) / Math.max(rect.height, 1);
 
   if (activeTool === "inspect") {
     const pickRadius = 26 / Math.max(state.camera.zoom, 0.5);
@@ -600,9 +622,11 @@ function handleCanvasInteraction(clientX, clientY, toolOverride = null) {
     refreshInspector();
   } else if (activeTool === "spawn") {
     state.simulation.add_agent(wx, wy);
+    soundscape.ping(nx, ny, "spawn");
     updateStats(state.simulation.get_stats());
   } else if (activeTool === "feed") {
     state.simulation.add_resource(wx, wy);
+    soundscape.ping(nx, ny, "feed");
     updateStats(state.simulation.get_stats());
   }
 
@@ -727,6 +751,7 @@ function setupControls() {
   });
 
   dom.trailPersistence.addEventListener("input", applyTrailControl);
+  dom.bloomStrength.addEventListener("input", applyBloomControl);
   dom.fitViewBtn.addEventListener("click", toggleFraming);
   dom.zoomInBtn.addEventListener("click", () => zoomBy(1.25));
   dom.zoomOutBtn.addEventListener("click", () => zoomBy(0.8));
@@ -736,6 +761,13 @@ function setupControls() {
   });
   dom.soundVolume.addEventListener("input", applySoundVolume);
   document.addEventListener("visibilitychange", () => soundscape.applyGain());
+
+  // Unlock generative Web Audio gently on first user gesture (mirrors evo.tre.systems)
+  const armGestureAudio = () => {
+    void soundscape.unlockFromGesture().then(syncSoundUi);
+  };
+  window.addEventListener("pointerdown", armGestureAudio, { once: true, passive: true });
+  window.addEventListener("keydown", armGestureAudio, { once: true, passive: true });
 
   for (const input of document.querySelectorAll('input[name="canvasTool"]')) {
     input.addEventListener("change", (e) => {
@@ -771,6 +803,16 @@ function setupControls() {
       toggleFraming();
     } else if (e.key === "m" || e.key === "M") {
       void soundscape.toggle().then(syncSoundUi);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      const next = Math.round(soundscape.adjustVolume(0.08) * 100);
+      dom.soundVolume.value = String(next);
+      applySoundVolume();
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      const next = Math.round(soundscape.adjustVolume(-0.08) * 100);
+      dom.soundVolume.value = String(next);
+      applySoundVolume();
     } else if (e.key === "Escape") {
       if (document.body.dataset.panel === "open") {
         setPanelOpen(false, true);
@@ -864,6 +906,7 @@ async function main() {
     applyEcologyControls();
     applyTempoControl();
     applyTrailControl();
+    applyBloomControl();
     applySoundVolume();
     syncFramingButton();
     syncSoundUi();

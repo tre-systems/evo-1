@@ -162,6 +162,7 @@ impl WebGlBackend {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn render(
         &self,
         simulation: &Simulation,
@@ -169,6 +170,7 @@ impl WebGlBackend {
         time: f32,
         color_lens: ColorLens,
         trail_persistence: f32,
+        interp_alpha: f32,
         selection: Option<SelectionMarker>,
     ) {
         let gl = &self.gl;
@@ -240,6 +242,7 @@ impl WebGlBackend {
             gl.uniform1f(Some(loc), 0.0);
         }
         let agents = simulation.get_agents();
+        let dt_interp = interp_alpha.clamp(0.0, 1.0) * 0.16667;
         for agent in &agents {
             let energy_ratio = if agent.max_energy > 0.0 {
                 (agent.energy / agent.max_energy).clamp(0.0, 1.0) as f32
@@ -253,11 +256,15 @@ impl WebGlBackend {
             } else {
                 (1.0, 0.0)
             };
+            let ax =
+                (agent.x as f32 + agent.dx as f32 * dt_interp).clamp(0.0, viewport.world_width);
+            let ay =
+                (agent.y as f32 + agent.dy as f32 * dt_interp).clamp(0.0, viewport.world_height);
             let is_predator = agent.genes.is_predator >= PREDATOR_TRAIT_THRESHOLD;
-            let length_scale = 1.18
+            let length_scale = 1.24
                 + agent.genes.aggression.clamp(0.0, 1.0) as f32 * 0.42
-                + if is_predator { 0.16 } else { 0.0 };
-            let width_scale = 0.78 + energy_ratio * 0.24;
+                + if is_predator { 0.22 } else { 0.0 };
+            let width_scale = 0.72 + energy_ratio * 0.24 - if is_predator { 0.08 } else { 0.0 };
 
             let (hue, sat, light) = agent_hsl_for_lens(agent, color_lens);
             let (r, g, b) = hsl_to_rgb(hue, sat, light);
@@ -265,22 +272,33 @@ impl WebGlBackend {
 
             if trail_persistence > 0.05 && speed > 0.35 {
                 let tail_scale = trail_persistence.clamp(0.0, 0.95);
-                let tail_len = (1.6 + (speed * 0.45).min(2.4)) * tail_scale;
-                let tail_offset = size * tail_len * 0.55;
+                let tail_len = (1.75 + (speed * 0.5).min(2.6)) * tail_scale;
+                let tail_offset = size * tail_len * 0.56;
                 self.draw_disc(
-                    agent.x as f32 - direction.0 * tail_offset,
-                    agent.y as f32 - direction.1 * tail_offset,
+                    ax - direction.0 * tail_offset,
+                    ay - direction.1 * tail_offset,
                     direction,
-                    (tail_len, width_scale * 0.46),
+                    (tail_len, width_scale * 0.48),
                     size,
                     (r, g, b),
                     alpha * 0.24 * tail_scale,
                 );
             }
 
+            // Soft outer bioluminescent bloom aura
             self.draw_disc(
-                agent.x as f32,
-                agent.y as f32,
+                ax,
+                ay,
+                direction,
+                (length_scale * 1.38, width_scale * 1.48),
+                size,
+                (r, g, b),
+                alpha * (0.14 + energy_ratio * 0.14),
+            );
+
+            self.draw_disc(
+                ax,
+                ay,
                 direction,
                 (length_scale, width_scale),
                 size,
