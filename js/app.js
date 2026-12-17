@@ -147,8 +147,13 @@ function setPanelOpen(open, restoreFocus = false) {
   dom.showPanelBtn.setAttribute("aria-expanded", String(open));
 
   if (open) {
-    drawSparkline();
-    refreshInspector();
+    if (state.simulation) {
+      state.lastStatsUiTime = performance.now();
+      updateStats(state.simulation.get_stats());
+    } else {
+      drawSparkline();
+      refreshInspector();
+    }
   }
 
   if (restoreFocus) {
@@ -578,6 +583,8 @@ function pauseSimulation() {
   if (!state.simulation || !state.isRunning) return;
   updateRunningUi(false);
   soundscape.setPaused(true);
+  state.lastStatsUiTime = performance.now();
+  updateStats(state.simulation.get_stats());
   refreshBanner();
 }
 
